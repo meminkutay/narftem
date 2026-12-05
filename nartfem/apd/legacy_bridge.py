@@ -1,9 +1,9 @@
 """nartfem-apd-1 input -> the flat ``inps`` dict that the unchanged legacy preprocessor
-(``_UPDAPSAC_MinersLaw/UPDAPSAC_STEP1.py``) and reliability post-processor expect, plus the
+(``nartfem/apd/me_core/UPDAPSAC_STEP1.py``) and reliability post-processor expect, plus the
 climate-file resolution (the .hcm files on disk are MATLAB MAT-files; the legacy reader wants a
 gzipped CSV, so a cached .csv.gz is written next to the output folder).
 
-The legacy package is imported by path (its modules use flat imports), see ``legacy_modules``.
+The preprocessor itself is the package ``nartfem.apd.me_core`` (copied from _UPDAPSAC_MinersLaw).
 """
 from __future__ import annotations
 import gzip
@@ -13,16 +13,6 @@ import os
 import sys
 
 from . import schema
-
-LEGACY_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "_UPDAPSAC_MinersLaw")
-
-
-def legacy_modules():
-    """Make the legacy flat modules importable; returns the folder."""
-    if LEGACY_DIR not in sys.path:
-        sys.path.insert(0, LEGACY_DIR)
-    return LEGACY_DIR
-
 
 # --------------------------------------------------------------------------- climate file
 def _is_matfile(path):
@@ -93,6 +83,8 @@ def to_legacy_inps(d: dict, climate_csv_gz: str = None) -> dict:
             mc = L["ac"]["mastercurve"]
             inps["AClayers"]["Layer%d" % i] = {"EstarCoeff": list(mc["c"]), "aTF": list(mc["aT"]),
                                                "Abinder": mc.get("A", 0), "VTSbinder": mc.get("VTS", 0)}
+            if "phase" in mc:                 # [d1, d2, d3] of the mix phase angle fit (thermal cracking needs it)
+                inps["AClayers"]["Layer%d" % i]["PhaseAngCoeff"] = list(mc["phase"])
     else:
         est, gst = [], []
         for i, L in enumerate(layers):

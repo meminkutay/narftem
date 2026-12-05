@@ -55,7 +55,8 @@ NARTFEM_LAYER_KEYS = ("name", "type", "thickness_in", "E_psi", "nu", "unit_weigh
 
 # ----------------------------------------------------------------------------- model building
 def build_model(structure: dict, pressure_psi: float, radius_in: float, TH_sub=None, LayNo_sub=None,
-                ac_sublayer_interfaces=True, mesh_scale=1.3, name="", subgrade_split_in=0.0) -> Model:
+                ac_sublayer_interfaces=True, mesh_scale=1.3, name="", subgrade_split_in=0.0,
+                width_in=None) -> Model:
     """nartfem Model from the structure block.  With ``ac_sublayer_interfaces`` the AC layers are
     split into nartfem-apd's sublayers (TH_sub / LayNo_sub from ff_sublayer_MEPDGmethod)."""
     layers = structure["layers"]; roles = schema.layer_roles(layers)
@@ -84,8 +85,8 @@ def build_model(structure: dict, pressure_psi: float, radius_in: float, TH_sub=N
         else:
             out.append(ld)
     d = {"name": name, "load": {"pressure_psi": pressure_psi, "radius_in": radius_in}, "layers": out,
-         "domain": {"width_in": structure.get("domain", {}).get("width_in"),
-                    "depth_in": structure.get("domain", {}).get("depth_in")},
+         "domain": {"width_in": (structure.get("domain") or {}).get("width_in") or width_in,
+                    "depth_in": (structure.get("domain") or {}).get("depth_in")},
          "mesh": {"scale": mesh_scale, "import_file": None},
          "solver": dict(structure.get("solver", {}))}
     m = model_from_dict(d)
@@ -180,6 +181,99 @@ def superpose_points(evalr, u, tires, xyz, shear="tensor", side="below"):
     return {"eps_xx": T[:, 0, 0], "eps_yy": T[:, 1, 1], "eps_zz": T[:, 2, 2], "eps_princ": princ}
 
 
+class ProfileRecovery:
+    """Strain recovery of the single-tire FE field at fixed depths, as in strain_app
+    (nartfem_strains.Profile): radial profiles sampled at the radial element centres and
+    interpolated linearly in r; in depth, the components that are constant over the height of a
+    4-node element (eps_z, gamma_rz) are taken at the element-row mid-heights - where they are
+    accurate - and interpolated / extrapolated (Lagrange, up to quadratic) to the requested depth
+    within the same material.  Evaluating them "exactly in the element" returns the mid-height
+    value at any depth of the element: at a layer interface that is a strain at the wrong depth
+    (3-6 % low at the subgrade top against the exact half-space solution; < 1 % with this recovery).
+    eps_r and eps_t vary linearly over the element height and are evaluated at the depth itself.
+    Stress-dependent layers keep the in-element value (their modulus changes from row to row)."""
+
+    def __init__(self, evalr, mesh, model, depths, group_of_layer):
+        self.evalr = evalr
+        self.depths = np.asarray(depths, float)
+        rc = np.unique(np.round(mesh.center[:, 0], 9))
+        zc = np.unique(np.round(-mesh.center[:, 1], 9))                       # element-row mid-depths
+        self.rc = rc; nrc, nz = rc.size, self.depths.size
+        th_cum = np.concatenate([[0.0], np.asarray(model.thickness_cum, float), [mesh.depth]])
+        lay_of = lambda z: int(min(np.searchsorted(th_cum, z, side="right") - 1, model.n_layers - 1))
+        row_layer = np.array([lay_of(z) for z in zc])
+        row_group = np.array([group_of_layer[i] for i in row_layer])
+        rows_needed = {}; W = []
+        for z in self.depths:
+            li = lay_of(z); L = model.layers[li]
+            if L.is_nonlinear:
+                cand = np.flatnonzero(row_layer == li)
+                j = cand[np.argmin(np.abs(zc[cand] - z))] if z <= zc[cand][0] or z >= zc[cand][-1] else \
+                    cand[np.searchsorted(np.concatenate([[th_cum[li]], 0.5 * (zc[cand][:-1] + zc[cand][1:])]), z, side="right") - 1]
+                W.append({int(j): 1.0})
+            else:
+                cand = np.flatnonzero(row_group == group_of_layer[li])
+                near = cand[np.argsort(np.abs(zc[cand] - z))[:3]]
+                zz = zc[near]; w = {}
+                for a_, ja in enumerate(near):                                    # Lagrange weights
+                    num = np.prod([z - zz[b] for b in range(len(near)) if b != a_]) if len(near) > 1 else 1.0
+                    den = np.prod([zz[a_] - zz[b] for b in range(len(near)) if b != a_]) if len(near) > 1 else 1.0
+                    w[int(ja)] = float(num / den)
+                W.append(w)
+            for j in W[-1]:
+                rows_needed.setdefault(j, len(rows_needed))
+        self.rows = np.array(sorted(rows_needed, key=rows_needed.get), int)
+        self.W = np.zeros((nz, self.rows.size))
+        for i, w in enumerate(W):
+            for j, v in w.items():
+                self.W[i, rows_needed[j]] = v
+        # evaluation points: (rc x depths) for eps_r, eps_t; the axis at every depth; (rc x row mid-depths) for eps_z, gamma
+        self.Rh = np.tile(rc, nz); self.Zh = np.repeat(self.depths, nrc)
+        self.Rv = np.tile(rc, self.rows.size); self.Zv = np.repeat(zc[self.rows], nrc)
+        self.r = np.concatenate([[0.0], rc])
+
+    def profiles(self, u):
+        """(nz, 1 + nrc) arrays er, et, ez, gam (engineering shear) on the radii self.r."""
+        nrc, nz = self.rc.size, self.depths.size
+        sh = self.evalr.strains(u, self.Rh, self.Zh, "below").reshape(nz, nrc, 4)
+        ax = self.evalr.strains(u, np.zeros(nz), self.depths, "below")            # axis: eps_r = eps_t
+        sv = self.evalr.strains(u, self.Rv, self.Zv, "below").reshape(self.rows.size, nrc, 4)
+        ez = self.W @ sv[:, :, 1]; gam = self.W @ sv[:, :, 3]
+        er = np.column_stack([ax[:, 2], sh[:, :, 0]]); et = np.column_stack([ax[:, 2], sh[:, :, 2]])
+        ez = np.column_stack([ez[:, 0], ez]); gam = np.column_stack([np.zeros(nz), gam])
+        return er, et, ez, gam
+
+
+def superpose_profiles(rec, u, tires, xyz, zidx, shear="tensor"):
+    """As superpose_points, with the strains of each tire read from the radial profiles of ``rec``
+    (zidx: index of the depth of every point in rec.depths)."""
+    er_p, et_p, ez_p, g_p = rec.profiles(u)
+    x, y = xyz[:, 0], xyz[:, 1]
+    n = x.size
+    T = np.zeros((n, 3, 3))
+    fac = 1.0 if shear == "legacy" else 0.5
+    groups = [np.flatnonzero(zidx == k) for k in range(rec.depths.size)]
+    for (tx, ty) in tires:
+        dx, dy = x - tx, y - ty
+        R = np.hypot(dx, dy); th = np.arctan2(dy, dx)
+        er = np.empty(n); et = np.empty(n); ez = np.empty(n); g = np.empty(n)
+        for k, m in enumerate(groups):
+            if m.size:
+                er[m] = np.interp(R[m], rec.r, er_p[k]); et[m] = np.interp(R[m], rec.r, et_p[k])
+                ez[m] = np.interp(R[m], rec.r, ez_p[k]); g[m] = np.interp(R[m], rec.r, g_p[k])
+        g = g * fac
+        c, s_ = np.cos(th), np.sin(th)
+        T[:, 0, 0] += c * c * er + s_ * s_ * et
+        T[:, 1, 1] += s_ * s_ * er + c * c * et
+        T[:, 2, 2] += ez
+        exy = c * s_ * (er - et); exz = c * g; eyz = s_ * g
+        T[:, 0, 1] += exy; T[:, 1, 0] += exy
+        T[:, 0, 2] += exz; T[:, 2, 0] += exz
+        T[:, 1, 2] += eyz; T[:, 2, 1] += eyz
+    princ = np.linalg.eigvalsh(T)[:, -1]
+    return {"eps_xx": T[:, 0, 0], "eps_yy": T[:, 1, 1], "eps_zz": T[:, 2, 2], "eps_princ": princ}
+
+
 # ----------------------------------------------------------------------------- the engine
 class NartfemEngine(ResponseEngine):
     name = "nartfem"
@@ -191,15 +285,29 @@ class NartfemEngine(ResponseEngine):
         self.log = log or (print if self.opt.get("verbose") else (lambda *a, **k: None))
         self.structure = structure
         self.roles = schema.layer_roles(structure["layers"])
+        # FE domain width: nartfem default (40 x radius) unless domain_width = "auto" (strain_app rule:
+        # 4 x the superposition reach, never below the default)
+        self.reach = 1.05 * max(float(np.max(ctx["RM_" + ax])) for ax in AXLE_KEYS)
+        width = None
+        if self.opt.get("domain_width", "default") == "auto":
+            width = max(40.0 * ctx["CR_in"], 4.0 * self.reach)
+        split = float(self.opt.get("subgrade_split_in", 0.0) or 0.0)
         self.model = build_model(structure, ctx["tirePressure"], ctx["CR_in"], ctx["TH_sub"], ctx["LayNo_sub"],
                                  self.opt["ac_sublayer_interfaces"], self.opt["mesh_scale"], "nartfem-apd case",
-                                 self.opt.get("subgrade_split_in", 0.0))
+                                 split, width)
         m = self.model
         self.mesh = meshmod.generate(m)
         self.res = m.resolved()
         self.ed = ElementData(self.mesh, m.gauss_points)
         self.ed.add_interface_points(np.concatenate([[0.0], m.thickness_cum, [self.mesh.depth]]))
         self.evalr = StructuredEvaluator(self.mesh, self.ed)
+        self.recovery = None
+        if self.opt.get("strain_recovery", "profile") == "profile":
+            group = list(range(m.n_layers))
+            if split > 0:                                   # subgrade-top split layer and the subgrade are one material
+                group[-1] = group[-2]
+            self.recovery = ProfileRecovery(self.evalr, self.mesh, m, ctx["ZC_in"], group)
+            self.zidx = {ax: np.searchsorted(ctx["ZC_in"], ctx["xyz_" + ax][:, 2]) for ax in AXLE_KEYS}
         self.solver = Solver(2 * self.mesh.n_nodes, fixed_dofs(self.mesh))
         self.F = force_vector(self.mesh, m.pressure_psi, m.radius_in)
         self.gz = overburden(self.mesh, self.res, m.thickness)
@@ -213,8 +321,9 @@ class NartfemEngine(ResponseEngine):
         self.th_cum = np.concatenate([[0.0], m.thickness_cum, [self.mesh.depth]])
         self.states = {}          # per axle type: State (warm start)
         self.stats = {"solves": 0, "iterations": 0, "time_s": 0.0, "not_converged": 0}
-        self.log("nartfem engine: mesh %d elements, %d nodes; nonlinear layers: %s" %
-                 (self.mesh.n_elements, self.mesh.n_nodes, [m.layers[i].name for i in self.nonlin_layers]))
+        self.log("nartfem engine: mesh %d elements, %d nodes, domain %.0f x %.0f in; strain recovery: %s; nonlinear layers: %s" %
+                 (self.mesh.n_elements, self.mesh.n_nodes, self.mesh.width, self.mesh.depth,
+                  "profile" if self.recovery is not None else "element", [m.layers[i].name for i in self.nonlin_layers]))
 
     # ---- helpers
     def _sublayer_of_elements(self, TH_sub):
@@ -341,7 +450,10 @@ class NartfemEngine(ResponseEngine):
             lst = []
             for lev in levels:
                 st = self.solve_case((ax, lev), E_sub, tires, lev)
-                lst.append(superpose_points(self.evalr, st.u, tires, xyz, shear=shear, side="below"))
+                if self.recovery is not None:
+                    lst.append(superpose_profiles(self.recovery, st.u, tires, xyz, self.zidx[ax], shear=shear))
+                else:
+                    lst.append(superpose_points(self.evalr, st.u, tires, xyz, shear=shear, side="below"))
             out[ax] = lst
         return out
 

@@ -22,11 +22,9 @@ import time
 from math import exp, log10
 import numpy as np
 
-from .legacy_bridge import legacy_modules
 from .engine_base import AXLE_KEYS, REF_LOAD_LB
 
-legacy_modules()
-from f_njit_functions import (ff_calc_Nf, ff_apply_wander, ff_calc_nEQ_AC, ff_calc_eps_plastic_AC,  # noqa: E402
+from .me_core.f_njit_functions import (ff_calc_Nf, ff_apply_wander, ff_calc_nEQ_AC, ff_calc_eps_plastic_AC,  # noqa: E402
                               ff_calc_nEQ_BASE, ff_calc_eps_plastic_BASE, f_calc_IRI,
                               f_BUFC_CritStrains, f_TDFC_CritStrains, f_rut_CritStrains)
 

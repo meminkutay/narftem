@@ -38,15 +38,28 @@ if ROOT not in sys.path:
 #     SKIP_EXISTING=True,  # skip a job whose -output.json already exists
 # )
 # # -------------------------------------------------------------------------------------
+#
+# INPUT_DIR = "/Users/Kutay/MEAPARuns/meapa_nartfem/MDOT_WBT_Study"
+# CONFIG = dict(
+#     INPUT_DIR=INPUT_DIR,  # folder with the input JSONs (repo-relative or absolute)
+#     PATTERN="*.json",  # glob inside INPUT_DIR ("*.apd.json" to skip legacy files)
+#     ENGINES=["nartfem", "matlea"],  # one run per engine per input: "nartfem", "matlea", or "auto"
+#     YEARS=None,  # None -> design life of each input
+#     OUT_DIR=f"{INPUT_DIR}/out",
+#     JOBS=2,  # runs in flight at the same time (processes)
+#     LOAD_SCALING=None,  # None -> input's; "linear" | "power"
+#     SKIP_EXISTING=True,  # skip a job whose -output.json already exists
+# )
+# # -------------------------------------------------------------------------------------
 
-INPUT_DIR = "/Users/Kutay/MEAPARuns/meapa_nartfem/MDOT_WBT_Study"
+INPUT_DIR = "/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Inputs_apd_json"
 CONFIG = dict(
     INPUT_DIR=INPUT_DIR,  # folder with the input JSONs (repo-relative or absolute)
     PATTERN="*.json",  # glob inside INPUT_DIR ("*.apd.json" to skip legacy files)
-    ENGINES=["nartfem", "matlea"],  # one run per engine per input: "nartfem", "matlea", or "auto"
+    ENGINES=["matlea"],  # one run per engine per input: "nartfem", "matlea", or "auto"
     YEARS=None,  # None -> design life of each input
     OUT_DIR=f"{INPUT_DIR}/out",
-    JOBS=2,  # runs in flight at the same time (processes)
+    JOBS=1,  # runs in flight at the same time (processes)
     LOAD_SCALING=None,  # None -> input's; "linear" | "power"
     SKIP_EXISTING=True,  # skip a job whose -output.json already exists
 )

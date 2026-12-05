@@ -31,8 +31,8 @@ import sys
 # ----------------------------------------------------------------------------- CONFIG
 CONFIG = dict(
     IN_FILES=[
-        "_UPDAPSAC_MinersLaw/exampleinputs/legacy_FL131487_AC3_B5_HSR5050eq.json",
-        "_UPDAPSAC_MinersLaw/exampleinputs/legacy_FL131487_AC3_B5_noGS.json",
+        "_UPDAPSAC_MinersLaw/exampleinputs/inputMEAPA_MATFEA_FL131487_AC3_B5_HSR5050eq.json",
+        "_UPDAPSAC_MinersLaw/exampleinputs/inputMEAPA_MATFEA_FL131487_AC3_B5_noGS.json",
     ],
     OUT_DIR="examples/apd",          # output folder (files keep their base name + .apd.json)
     GEOGRID_FLAG="a",                  # unbGG key used as on/off flag (None -> always include)

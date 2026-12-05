@@ -1,17 +1,18 @@
-"""MatLEA (layered elastic, Burmister) as the nartfem-apd response engine - the legacy path, unchanged:
-one single-tire solution per climate case at the 18-kip reference tire, then
-ff_superpose_strains (legacy f_njit_functions) for every axle type.  Load levels are exact
-linear scalings for a linear structure, so ``levels`` costs nothing here."""
+"""MatLEA (layered elastic, Burmister) as the nartfem-apd response engine: one single-tire
+solution per climate case at the 18-kip reference tire, then ff_superpose_strains
+(me_core.f_njit_functions) for every axle type.  Load levels are exact linear scalings for a
+linear structure, so ``levels`` costs nothing here.
+
+The solver is ``nartfem.lea.MatLEA``.  ``matlea_scaled = true`` (default) uses its overflow-safe
+path, which equals the original algorithm to ~1e-15 wherever the original does not overflow
+(thick / deep layers under a small radius); ``false`` runs the original algorithm."""
 from __future__ import annotations
 import time
 import numpy as np
 
-from .legacy_bridge import legacy_modules
+from nartfem.lea import MatLEA
 from .engine_base import ResponseEngine, AXLE_KEYS
-
-legacy_modules()
-from MatLEA_MAIN_CODEMOD import MatLEA                     # noqa: E402
-from f_njit_functions import ff_superpose_strains           # noqa: E402
+from .me_core.f_njit_functions import ff_superpose_strains
 
 
 class MatLEAEngine(ResponseEngine):
@@ -19,13 +20,14 @@ class MatLEAEngine(ResponseEngine):
 
     def __init__(self, ctx, options=None, log=None):
         super().__init__(ctx)
+        self.scaled = bool((options or {}).get("matlea_scaled", True))
         self.stats = {"solves": 0, "time_s": 0.0}
 
     def single_tire(self, E_sub):
         c = self.ctx
         t0 = time.time()
         out = MatLEA(c["ZC_in_subM"], c["RC"], c["tirePressure"], c["CR_in"], np.asarray(E_sub, float),
-                     c["PR_sub"], c["TH_sub"], None)
+                     c["PR_sub"], c["TH_sub"], None, scaled=self.scaled)
         self.stats["solves"] += 1; self.stats["time_s"] += time.time() - t0
         return out
 

@@ -9,7 +9,7 @@ the browser renders both identically.
 MatLEA is layered-elastic (Burmister): every layer needs a constant modulus.  A stress-dependent
 (universal / ktheta) or depth-varying (elastic_depth) layer is refused with an InputError.
 
-The MatLEA solver itself is the vendored ``matlea_core.MatLEA`` (the Python port by Abdollahi &
+The MatLEA solver itself is ``nartfem.lea.MatLEA`` (nartfem/lea/matlea_core.py; the Python port by Abdollahi &
 Kutay, unchanged - same integration grid as f_MatLEA5.m, so results match the MATLAB MatLEA).
 """
 from __future__ import annotations
@@ -25,10 +25,7 @@ except ImportError:                                           # when imported as
 
 
 def _matlea():
-    try:
-        from matlea_core import MatLEA
-    except ImportError:
-        from .matlea_core import MatLEA
+    from nartfem.lea import MatLEA           # the solver lives in the nartfem package (nartfem/lea/matlea_core.py)
     return MatLEA
 
 

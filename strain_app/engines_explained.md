@@ -13,7 +13,7 @@ This explains the **computational layer** of the app: the two solver engines, wh
 |---|---|---|---|
 | **orchestrator / hub** | — | `nartfem_strains.py` | load → model → grid → engine → superpose → strains; batch; engine dispatch |
 | **nartfem** | axisymmetric nonlinear FE | `nartfem/axi/` package | finite-element (a Python port of MatFEA); the only engine that does stress-dependent layers |
-| **MatLEA** | layered elastic theory | `matlea_strains.py` + `matlea_core.py` | closed-form Burmister (vendored, overflow-safe) |
+| **MatLEA** | layered elastic theory | `matlea_strains.py` + `nartfem/lea/matlea_core.py` | closed-form Burmister (vendored, overflow-safe) |
 
 `nartfem_strains.py` is the hub both engines plug into. Each engine's job is reduced to the **same
 small interface** (a per-radius radial strain profile), so everything downstream — superposition,
@@ -151,9 +151,9 @@ nonlinear examples converge where MatFEA reports non-convergence.
 
 ---
 
-## 4. The MatLEA engine: `matlea_strains.py` + `matlea_core.py`
+## 4. The MatLEA engine: `matlea_strains.py` + `nartfem/lea/matlea_core.py`
 
-- **`matlea_core.py`** — the vendored Burmister layered-elastic solver (the Abdollahi & Kutay Python
+- **`nartfem/lea/matlea_core.py`** (`nartfem.lea`; moved out of `strain_app/` in December 2026, shared with `nartfem.apd`) — the vendored Burmister layered-elastic solver (the Abdollahi & Kutay Python
   port). `MatLEA(ZCoord, RCoord, CP, CR, E, PR, h_layer, plot_type, scaled)` returns stresses,
   strains and displacements at the requested `(r, z)` points via a Hankel (Bessel) transform.
   - `mat_calculator` builds the layer-coupling matrix per integration frequency; `solvelinsys3`
@@ -185,7 +185,7 @@ MatLEA is **linear**, so a circle's strains scale exactly with pressure — `_as
 | change how critical strains are picked or reported | `_assemble` in `nartfem_strains.py` |
 | change the nonlinear footprint approximation | `_frozen_dict` + the footprint branch of `_nartfem_profiles` |
 | change the FE solver itself (mesh, elements, iteration) | the matching module in `nartfem/axi/` |
-| change the MatLEA low-m quadrature refinement (the subgrade-gap fix) | `MatLEAProfile` in `matlea_strains.py` (and `extra_m` in `matlea_core.py`) |
+| change the MatLEA low-m quadrature refinement (the subgrade-gap fix) | `MatLEAProfile` in `matlea_strains.py` (and `extra_m` in `nartfem/lea/matlea_core.py`) |
 | run MatLEA with the original (unscaled) algorithm | pass `scaled=False` (`matlea_profiles(..., scaled=False)` / `MatLEA(..., scaled=False)`) |
 | add a per-engine output field the page shows | add it in `_assemble` (shared) or the engine's `info` (engine-specific) |
 

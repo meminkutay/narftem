@@ -21,7 +21,7 @@ from nartfem.apd.convert_legacy import convert as convert_legacy     # noqa: E40
 
 # ----------------------------------------------------------------------------- CONFIG
 CONFIG = dict(
-    LEGACY="_UPDAPSAC_MinersLaw/exampleinputs/legacy_FL131487_AC3_B5_noGS.json",
+    LEGACY="_UPDAPSAC_MinersLaw/exampleinputs/inputMEAPA_MATFEA_FL131487_AC3_B5_noGS.json",
     CASES=[  # (nartfem structure, output name, climate override or None)
         ("examples/FL_AC3_B5_SG4k_GG.json", "examples/apd/FL_AC3_B5_SG4k_GG.apd.json", None),
         ("examples/FL_AC3_B5_SG4k_noGG.json", "examples/apd/FL_AC3_B5_SG4k_noGG.apd.json", None),

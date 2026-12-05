@@ -89,7 +89,7 @@ The toolbar next to **Run** selects the solver, sent to the backend as `engines`
 
 - **nartfem** - the axisymmetric FE engine (`nartfem.axi`); the only one that handles stress-dependent
   (`universal` / `ktheta`) layers.
-- **MatLEA** - layered elastic theory (`matlea_core.py`, the vendored Abdollahi & Kutay port), driven by
+- **MatLEA** - layered elastic theory (`nartfem/lea/matlea_core.py`, the vendored Abdollahi & Kutay port), driven by
   `matlea_strains.py`. It produces the same per-radius `Profile.at(R)` interface as nartfem, so the
   superposition, peak search and plots in `nartfem_strains.py` are shared between the two engines.
 - **Both** - runs the two and the page overlays them (MatLEA dashed) with the % difference on the tiles
@@ -102,7 +102,7 @@ case is skipped the same way. nartfem handles both.
 
 ## MatLEA overflow fix (scaled solver)
 
-The vendored `matlea_core.py` has an **overflow-safe** code path, selected with `scaled=True`
+The vendored `nartfem/lea/matlea_core.py` has an **overflow-safe** code path, selected with `scaled=True`
 (the app uses it). The original Burmister assembly forms `exp(+m*h)`, which overflows float64 for a
 small loaded radius under thick/deep layers (e.g. footprint rib circles under a 12-in subbase), so
 those cases returned `NaN`. The scaled path uses the MnLayer-style change of variables (growing-mode

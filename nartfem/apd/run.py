@@ -31,7 +31,7 @@ import time
 import numpy as np
 
 from . import schema
-from .legacy_bridge import to_legacy_inps, resolve_climate_file, legacy_modules
+from .legacy_bridge import to_legacy_inps, resolve_climate_file
 from .convert_legacy import convert as convert_legacy
 from .engine_base import context_from_step1
 
@@ -62,9 +62,8 @@ def load_any(path):
 
 
 def step1(d, out_dir, quiet=True, log=print):
-    legacy_modules()
-    from UPDAPSAC_STEP1 import UPDAPSAC_STEP1
-    from f_sublayer_MEPDGmethod import ff_sublayer_MEPDGmethod
+    from .me_core.UPDAPSAC_STEP1 import UPDAPSAC_STEP1
+    from .me_core.f_sublayer_MEPDGmethod import ff_sublayer_MEPDGmethod
     base_dir = os.path.dirname(d.get("_source_path", "")) or None
     clim = resolve_climate_file(d["climate"], os.path.join(out_dir, "climate_cache"), base_dir)
     inps = to_legacy_inps(d, clim)
@@ -159,7 +158,7 @@ def run(d, engine=None, years=None, out_dir="runs", workers=None, load_scaling=N
     record = []
     out = run_miners(S1, eng, inps, opt, log=log, record=record)
     # ---- reliability (legacy)
-    from f_calc_distress_atrel import f_calc_distress_atrel
+    from .me_core.f_calc_distress_atrel import f_calc_distress_atrel
     ld = {"FCbu": out["FCbu_mo"], "FCtd": out["FCtd_mo"], "rut_TAC": out["rut_tot_AC_mo"],
           "rut_TBASE": out["rut_tot_BASE_mo"],
           "rut_TSUBG": out["rut_tot_SUBG_mo"], "rutTOT": out["rutTOT_mo"], "IRI": out["IRI_mo"],

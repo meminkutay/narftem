@@ -12,13 +12,12 @@ import contextlib
 import io
 import numpy as np
 
-from .legacy_bridge import to_legacy_inps, legacy_modules
+from .legacy_bridge import to_legacy_inps
 
 
 def esal_from_inps(inps: dict) -> dict:
     """ESAL totals from a legacy inps dict (no climate / structure needed)."""
-    legacy_modules()
-    from f_rawTraf_to_AXL2 import processTrafficData
+    from .me_core.f_rawTraf_to_AXL2 import processTrafficData
     tdesign = int(inps["tDesign"])
     grType = inps.get("grType", inps.get("crType"))
     month = inps.get("monthStart", inps.get("monthText"))

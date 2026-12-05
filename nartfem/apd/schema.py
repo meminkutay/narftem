@@ -17,8 +17,11 @@ of nartfem; nothing is converted on input except where stated).
              "Va_pct": 7.0, "Vbeff_pct": 10.0, "Tref_F": 70, "RTFO": 0, "IDT_psi": 461.7,
              "estar": [{"temp_F":13.8,"freq_Hz":25.1,"estar_psi":5.0e6,"phase_deg":4.8}, ...],
              "gstar": [{"temp_F":40,"gstar_psi":1.4e7,"phase_deg":56.1}, ...],
-             "mastercurve": {"c": [c1,c2,c3,c4], "aT": [a1,a2], "A": .., "VTS": ..}   <- optional,
-                                             used instead of fitting "estar"/"gstar" when present
+             "mastercurve": {"c": [c1,c2,c3,c4], "aT": [a1,a2], "A": .., "VTS": ..,
+                             "phase": [d1,d2,d3]}   <- optional, used instead of fitting "estar"/
+                                             "gstar" when present in every AC layer; "phase" (mix phase
+                                             angle = d1 exp(-(d2 - log10 fR)^2 / (2 d3^2)), degrees) is
+                                             required by the thermal cracking model
            },
            "thermal": {"conductivity": 0.67, "heat_capacity": 0.23}   <- BTU/hr-ft-F, BTU/lb-F
           },
@@ -178,6 +181,11 @@ DEFAULT_ENGINE_OPTIONS: Dict = {
     "engine": "auto", "load_scaling": "linear", "power_levels": [0.5, 1.0, 2.0],
     "shear": "legacy", "n_phi": 8, "workers": 1, "mesh_scale": 1.3,
     "ac_sublayer_interfaces": True, "warm_start": True, "verbose": False,
+    "strain_recovery": "profile",  # profile (strain_app recovery: radial element centres, interface extrapolation) | element (at the point)
+    "domain_width": "default",     # default (nartfem: 40 x radius) | auto (4 x axle-group reach, the strain_app rule).
+                                   # "auto" is NOT recommended here: with the present mesh a wider domain lowers the strains
+                                   # under a stiff AC layer (see nartfem/apd/README.md, known issues)
+    "matlea_scaled": True,         # overflow-safe MatLEA path (equal to the original to ~1e-15); False = original algorithm
     "subgrade_split_in": 6.0,      # node row at h + 6 in (nartfem-apd 2nd subgrade point; 0 = off), see engine_nartfem.build_model
 }
 
