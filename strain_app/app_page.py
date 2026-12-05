@@ -14,6 +14,7 @@ PAGE = r"""<!DOCTYPE html>
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
 }
 *{box-sizing:border-box}
+[hidden]{display:none!important}
 html,body{height:100%}
 body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 -apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif}
 header{display:flex;align-items:baseline;gap:14px;padding:12px 20px;border-bottom:1px solid var(--line);background:var(--surface)}
@@ -32,6 +33,18 @@ button.primary{background:var(--accent);border-color:var(--accent);color:#fff;fo
 button.primary:hover{background:#184f95}
 button:disabled{opacity:.45;cursor:default}
 button.link{border:0;background:none;color:var(--accent);padding:2px 4px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.seg button{border:0;border-left:1px solid var(--line);border-radius:0;padding:6px 12px;background:#fff;color:var(--ink2)}
+.seg button:first-child{border-left:0}
+.seg button.on{background:var(--accent);color:#fff;font-weight:600}
+.seg button:hover:not(.on){background:#eef1f5}
+.tabs{display:flex;gap:2px;border-bottom:1px solid var(--line)}
+.tabs button{border:0;background:none;border-bottom:2px solid transparent;border-radius:0;padding:8px 16px;color:var(--ink2);font-weight:500;font-size:13.5px}
+.tabs button.on{color:var(--ink);border-bottom-color:var(--accent);font-weight:650}
+.tabs button:hover:not(.on){color:var(--ink)}
+#layerTable td:first-child,#layerTable th:first-child,#layerTable td:nth-child(2),#layerTable th:nth-child(2){text-align:left}
+#layerTable .mono{font-family:var(--mono);font-size:12px}
+.legend i.dash{width:16px;height:0;border-top:2.4px dashed currentColor;background:none;border-radius:0}
 #editorCard{flex:1;display:flex;flex-direction:column;min-height:260px}
 textarea{flex:1;width:100%;border:0;resize:none;padding:12px 14px;font:12.5px/1.5 var(--mono);background:transparent;color:var(--ink);tab-size:2;white-space:pre;overflow:auto;border-radius:0 0 8px 8px}
 #msg{padding:8px 12px;font-size:13px;border-top:1px solid var(--line-soft);display:none}
@@ -46,6 +59,8 @@ textarea{flex:1;width:100%;border:0;resize:none;padding:12px 14px;font:12.5px/1.
 .tile .v{font-size:25px;font-weight:650;letter-spacing:-.02em;margin-top:2px;font-variant-numeric:tabular-nums}
 .tile .v small{font-size:12px;font-weight:500;color:var(--ink2);margin-left:4px;letter-spacing:0}
 .tile .n{font-size:12px;color:var(--ink3);margin-top:2px}
+.tile .cmp{font-size:13px;color:var(--ink2);margin-top:3px;font-variant-numeric:tabular-nums}
+.tile .cmp .d{color:var(--ink3)}
 .tile.main{border-color:#b9cde8}
 .pad{padding:12px 14px}
 .meta{font-size:13px;color:var(--ink2)}
@@ -96,6 +111,9 @@ details td,details th{text-align:left;white-space:normal;vertical-align:top}
       <div class="bar" style="border-top:1px solid var(--line-soft);border-bottom:0">
         <button class="primary" id="run">Run</button>
         <button id="stop" disabled>Stop</button>
+        <span class="seg" id="engSeg" role="group" aria-label="Engine" title="Which solver to run">
+          <button data-eng="nartfem" class="on">nartfem</button><button data-eng="matlea">MatLEA</button><button data-eng="both">Both</button>
+        </span>
         <div id="prog"><div></div></div>
         <span class="meta" id="progText"></span>
       </div>
@@ -121,6 +139,11 @@ details td,details th{text-align:left;white-space:normal;vertical-align:top}
       <p>Every combination is run. Keys are <code>layer name.entry</code> or <code>load.entry</code>.
       The tensile strain is taken at the bottom of the top layer(s) named AC / HMA / asphalt; to choose another layer add
       <code>"output": {"asphalt_bottom_layer": 2}</code>.</p>
+      <p><b>Engine</b> (next to Run): <code>nartfem</code> is the finite-element solver (handles stress-dependent
+      <code>universal</code> / <code>ktheta</code> layers). <code>MatLEA</code> is layered elastic theory and needs a constant
+      <code>E_psi</code> per layer. <code>Both</code> runs the two and overlays them (MatLEA dashed) with the % difference.
+      MatLEA is skipped for a case it cannot do (a stress-dependent layer, or a very small loaded circle under thick/deep layers).</p>
+      <p>The <b>Structure &amp; mesh</b> tab shows the layer inputs, a cross-section of the pavement, and (for nartfem) the finite-element mesh.</p>
     </details>
   </div>
 
@@ -128,29 +151,52 @@ details td,details th{text-align:left;white-space:normal;vertical-align:top}
     <div class="card" id="empty">Paste or open a model, then press <b>Run</b>.<br>Use <b>Examples</b> to start from a working input.</div>
     <div id="results" hidden>
       <div class="col">
-        <div class="card pad" id="sweepCard" hidden>
-          <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-            <h2>Batch results (microstrain)</h2><span style="flex:1"></span>
-            <button id="copyTable">Copy table</button><button id="csvTable">Download CSV</button>
-          </div>
-          <div class="tablewrap"><table id="sweepTable"></table></div>
-          <div class="meta" style="margin-top:6px">Click a row to see its details below.</div>
-        </div>
         <div class="card pad meta" id="caseMeta"></div>
-        <div class="tiles" id="tiles"></div>
-        <div class="card">
-          <div class="pad" style="padding-bottom:4px;display:flex;align-items:center;gap:8px">
-            <h2 id="t1"></h2><span style="flex:1"></span><button id="csvProfile">Download profile CSV</button></div>
-          <div class="legend"><span><i style="background:var(--s1)"></i>&epsilon;xx (transverse)</span><span><i style="background:var(--s2)"></i>&epsilon;yy (longitudinal)</span></div>
-          <div class="chart" id="c1"></div>
+        <div class="tabs" id="tabbar">
+          <button data-tab="results" class="on">Results</button>
+          <button data-tab="structure">Structure &amp; mesh</button>
         </div>
-        <div class="card">
-          <div class="pad" style="padding-bottom:4px"><h2 id="t2"></h2></div>
-          <div class="chart" id="c2"></div>
+        <div id="tab-results" class="col">
+          <div class="card pad" id="sweepCard" hidden>
+            <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
+              <h2>Batch results (microstrain)</h2><span style="flex:1"></span>
+              <button id="copyTable">Copy table</button><button id="csvTable">Download CSV</button>
+            </div>
+            <div class="tablewrap"><table id="sweepTable"></table></div>
+            <div class="meta" style="margin-top:6px">Click a row to see its details below.</div>
+          </div>
+          <div class="tiles" id="tiles"></div>
+          <div class="card">
+            <div class="pad" style="padding-bottom:4px;display:flex;align-items:center;gap:8px">
+              <h2 id="t1"></h2><span style="flex:1"></span><button id="csvProfile">Download profile CSV</button></div>
+            <div class="legend" id="c1legend"></div>
+            <div class="chart" id="c1"></div>
+          </div>
+          <div class="card">
+            <div class="pad" style="padding-bottom:4px"><h2 id="t2"></h2></div>
+            <div class="legend" id="c2legend"></div>
+            <div class="chart" id="c2"></div>
+          </div>
+          <div class="card">
+            <div class="pad" style="padding-bottom:4px;display:flex;align-items:center;gap:8px">
+              <h2>Contact area (plan view)</h2><span style="flex:1"></span>
+              <button id="copyCircles" title="Copy these circles as a &quot;circles&quot; load block you can paste back and edit">Copy circles (JSON)</button></div>
+            <div class="chart" id="c3"></div>
+          </div>
         </div>
-        <div class="card">
-          <div class="pad" style="padding-bottom:4px"><h2>Contact area (plan view)</h2></div>
-          <div class="chart" id="c3"></div>
+        <div id="tab-structure" class="col" hidden>
+          <div class="card pad">
+            <h2 style="margin-bottom:8px">Layer inputs</h2>
+            <div class="tablewrap"><table id="layerTable"></table></div>
+          </div>
+          <div class="card">
+            <div class="pad" style="padding-bottom:4px"><h2>Pavement cross-section</h2></div>
+            <div class="chart" id="sectionChart"></div>
+          </div>
+          <div class="card">
+            <div class="pad" style="padding-bottom:4px"><h2 id="meshTitle">Finite-element mesh (nartfem)</h2></div>
+            <div class="chart" id="meshChart"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -208,13 +254,32 @@ $("input").addEventListener("keydown", e => {
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") $("run").click();
 });
 
+// ---------------------------------------------------------------- engine selector
+let ENGINE = (() => { try { return localStorage.getItem("nartfem_engine") || "nartfem"; } catch(e){ return "nartfem"; } })();
+function paintEng(){ $("engSeg").querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.eng === ENGINE)); }
+$("engSeg").querySelectorAll("button").forEach(b => b.onclick = () => {
+  ENGINE = b.dataset.eng; paintEng();
+  try { localStorage.setItem("nartfem_engine", ENGINE); } catch(e){}
+});
+paintEng();
+const engineList = () => ENGINE === "both" ? ["nartfem", "matlea"] : [ENGINE];
+
+// ---------------------------------------------------------------- tabs
+let TAB = "results";
+$("tabbar").querySelectorAll("button").forEach(b => b.onclick = () => {
+  TAB = b.dataset.tab;
+  $("tabbar").querySelectorAll("button").forEach(x => x.classList.toggle("on", x.dataset.tab === TAB));
+  $("tab-results").hidden = TAB !== "results";
+  $("tab-structure").hidden = TAB !== "structure";
+});
+
 // ---------------------------------------------------------------- run
 $("run").onclick = async () => {
   setMsg("");
   try { localStorage.setItem("nartfem_input", $("input").value); } catch(e){}
   $("run").disabled = true;
   let r;
-  try { r = await api("/api/run", {text: $("input").value}); }
+  try { r = await api("/api/run", {text: $("input").value, engines: engineList()}); }
   catch(e){ r = {ok:false, error:"The application is not responding. Start it again."}; }
   if (!r.ok){ $("run").disabled = false; setMsg(r.error, "err"); return; }
   $("log").textContent = ""; logCount = 0;
@@ -247,12 +312,23 @@ $("quit").onclick = async () => {
 };
 
 // ---------------------------------------------------------------- results
-const COLS = [["eps_xx_max","εxx max AC bottom"],["eps_yy_max","εyy max AC bottom"],["eps_h_max","max tensile AC bottom"],
-              ["eps_zz_subgrade","εzz subgrade top"],["eps_zz_above_interface","εzz above subgrade"]];
+const ENGMETA = {nartfem: {label: "nartfem", dash: false}, matlea: {label: "MatLEA", dash: true}};
+const QCOL = {xx: "var(--s1)", yy: "var(--s2)", zz: "var(--s1)"};
+// engines that actually produced numbers for a given case, in RESULT.engines order
+const shownEngines = cs => RESULT.engines.filter(e => cs.engines[e] && cs.engines[e].critical);
+const pdiff = (v, base) => (v == null || base == null || base === 0) ? null : 100 * (v - base) / Math.abs(base);
+
 function tableRows(){
-  const keys = RESULT.sweep_keys;
-  const head = keys.concat(COLS.map(c => c[1])).concat(["converged"]);
-  const rows = RESULT.rows.map(r => keys.map(k => r[k]).concat(COLS.map(c => Number(r[c[0]].toFixed(2)))).concat([r.converged ? "yes" : "NO"]));
+  const keys = RESULT.sweep_keys, engs = RESULT.engines, both = engs.length > 1;
+  const head = keys.slice();
+  for (const e of engs){ head.push(ENGMETA[e].label + " tensile"); head.push(ENGMETA[e].label + " εzz subg"); }
+  if (both) head.push("Δ εzz %");
+  const rows = RESULT.rows.map(r => {
+    const row = keys.map(k => r[k]);
+    for (const e of engs){ row.push(r[e + "_eps_h_max"]); row.push(r[e + "_eps_zz_subgrade"]); }
+    if (both) row.push(pdiff(r["matlea_eps_zz_subgrade"], r["nartfem_eps_zz_subgrade"]));
+    return row;
+  });
   return [head].concat(rows);
 }
 function render(){
@@ -260,44 +336,190 @@ function render(){
   const multi = RESULT.cases.length > 1;
   $("sweepCard").hidden = !multi;
   if (multi){
-    const T = tableRows();
+    const T = tableRows(), nk = RESULT.sweep_keys.length;
     let h = "<thead><tr>" + T[0].map(x => "<th>" + x + "</th>").join("") + "</tr></thead><tbody>";
     T.slice(1).forEach((r, i) => { h += '<tr data-i="' + i + '"' + (i === SEL ? ' class="sel"' : "") + ">" +
-      r.map((x, j) => "<td" + (x === "NO" ? ' class="flag"' : "") + ">" + (typeof x === "number" && j >= RESULT.sweep_keys.length ? fmt(x, 1) : x) + "</td>").join("") + "</tr>"; });
+      r.map((x, j) => "<td>" + (j >= nk ? (x == null ? "–" : fmt(x, 1)) : x) + "</td>").join("") + "</tr>"; });
     $("sweepTable").innerHTML = h + "</tbody>";
     $("sweepTable").querySelectorAll("tbody tr").forEach(tr => tr.onclick = () => { SEL = +tr.dataset.i; render(); });
   }
-  const r = RESULT.cases[SEL], c = r.critical;
+  const r = RESULT.cases[SEL];
+  const engs = shownEngines(r);
+  const skipped = RESULT.engines.filter(e => r.engines[e] && r.engines[e].skipped);
+  const crit = e => r.engines[e].critical;
+  const base = engs[0];                                            // first engine = reference for Δ
+
+  // ---- metadata
   const lab = Object.entries(r.label || {}).map(([k, v]) => k + " = " + v).join(", ");
   const struct = r.layers.map(L => L.name + (L.thickness_in ? " " + fmt(L.thickness_in, 2).replace(/\.?0+$/, "") + " in" : "")).join(" / ");
   let meta = "<b>" + (r.name || "Model") + "</b>" + (lab ? " &nbsp;·&nbsp; " + lab : "") + "<br>" + struct +
-    " &nbsp;·&nbsp; load " + fmt(r.total_load_lb, 0) + " lb on " + r.n_circles + (r.n_circles > 1 ? " circles" : " circle") + "<br>" + r.info.method;
-  if (r.nonlinear){
-    meta += r.info.converged ? " &nbsp;·&nbsp; converged in " + r.info.iterations + " iterations"
-                             : ' &nbsp;·&nbsp; <span class="flag">not converged after ' + r.info.iterations + " iterations (see log)</span>";
-    meta += "<br>layer moduli near the load (psi): " + r.info.moduli.map(m => m.name + " " + fmt(m.mean_near, 0)).join(", ");
+    " &nbsp;·&nbsp; load " + fmt(r.total_load_lb, 0) + " lb on " + r.n_circles + (r.n_circles > 1 ? " circles" : " circle");
+  for (const e of engs){
+    const info = r.engines[e].info;
+    meta += "<br><b>" + ENGMETA[e].label + ":</b> " + info.method;
+    if (r.engines[e].nonlinear){
+      meta += info.converged ? " · converged in " + info.iterations + " iterations"
+                             : ' · <span class="flag">not converged after ' + info.iterations + " iterations (see log)</span>";
+    }
   }
+  for (const e of skipped) meta += '<br><span class="flag">' + ENGMETA[e].label + " skipped:</span> " + r.engines[e].skipped;
   $("caseMeta").innerHTML = meta;
+
+  // ---- tiles (one engine: single number; both: reference big + others with Δ)
   const loc = p => "at x = " + fmt(p.x_in, 2) + ", y = " + fmt(p.y_in, 2) + " in";
-  const tile = (k, v, n, main) => '<div class="card tile' + (main ? " main" : "") + '"><div class="k">' + k + '</div><div class="v">' + v + "<small>με</small></div><div class=\"n\">" + n + "</div></div>";
+  const stack = vals => vals.map((o, i) => i === 0
+      ? '<div class="v">' + sgn(o.v) + '<small>με</small></div>'
+      : '<div class="cmp">' + ENGMETA[o.eng].label + " " + sgn(o.v) + (o.d == null ? "" : ' <span class="d">(Δ ' + sgn(o.d, 1) + "%)</span>") + "</div>").join("");
+  const tile = (k, pick, n, main) => {
+    const vals = engs.map(e => ({eng: e, v: pick(crit(e)).value, d: null}));
+    for (let i = 1; i < vals.length; i++) vals[i].d = pdiff(vals[i].v, vals[0].v);
+    return '<div class="card tile' + (main ? " main" : "") + '"><div class="k">' + k + "</div>" + stack(vals) + '<div class="n">' + n + "</div></div>";
+  };
+  const dirNote = c => crit(base).eps_h_direction;
   $("tiles").innerHTML =
-    tile("Max tensile strain, asphalt bottom", sgn(c.eps_h_max.value), c.eps_h_direction + " · depth " + fmt(r.z_tensile_in, 2) + " in", true) +
-    tile("Vertical strain, top of subgrade", sgn(c.eps_zz_subgrade.value), "compressive · depth " + fmt(r.z_subgrade_in, 2) + " in · " + loc(c.eps_zz_subgrade), true) +
-    tile("εxx max (transverse)", sgn(c.eps_xx_max.value), loc(c.eps_xx_max)) +
-    tile("εyy max (longitudinal)", sgn(c.eps_yy_max.value), loc(c.eps_yy_max));
-  const p = r.profile;
-  $("t1").textContent = "Horizontal strain at the asphalt bottom, along x at y = " + fmt(p.y_tensile_in, 2) + " in (microstrain)";
-  $("t2").textContent = "Vertical strain at the top of the subgrade, along x at y = " + fmt(p.y_subgrade_in, 2) + " in (microstrain)";
-  const xr = xRange(r);
-  lineChart($("c1"), p.x_in, [{name:"εxx", color:"var(--s1)", y:p.eps_xx}, {name:"εyy", color:"var(--s2)", y:p.eps_yy}], xr, r.circles);
-  lineChart($("c2"), p.x_in, [{name:"εzz", color:"var(--s1)", y:p.eps_zz}], xr, r.circles);
+    tile("Max tensile strain, asphalt bottom", c => c.eps_h_max, crit(base).eps_h_direction + " · depth " + fmt(r.z_tensile_in, 2) + " in", true) +
+    tile("Vertical strain, top of subgrade", c => c.eps_zz_subgrade, "compressive · depth " + fmt(r.z_subgrade_in, 2) + " in", true) +
+    tile("εxx max (transverse)", c => c.eps_xx_max, loc(crit(base).eps_xx_max)) +
+    tile("εyy max (longitudinal)", c => c.eps_yy_max, loc(crit(base).eps_yy_max));
+
+  // ---- charts: overlay engines (color = quantity, dashed = MatLEA)
+  const pr0 = r.engines[base].profile;
+  $("t1").textContent = "Horizontal strain at the asphalt bottom, along x at y = " + fmt(pr0.y_tensile_in, 2) + " in (microstrain)";
+  $("t2").textContent = "Vertical strain at the top of the subgrade, along x at y = " + fmt(pr0.y_subgrade_in, 2) + " in (microstrain)";
+  const xr = xRange(r, pr0);
+  const s1 = [], s2 = [];
+  for (const e of engs){
+    const p = r.engines[e].profile, d = ENGMETA[e].dash, suf = engs.length > 1 ? " (" + ENGMETA[e].label + ")" : "";
+    s1.push({name: "εxx" + suf, color: QCOL.xx, dash: d, y: p.eps_xx});
+    s1.push({name: "εyy" + suf, color: QCOL.yy, dash: d, y: p.eps_yy});
+    s2.push({name: "εzz" + suf, color: QCOL.zz, dash: d, y: p.eps_zz});
+  }
+  legend($("c1legend"), s1); legend($("c2legend"), s2);
+  lineChart($("c1"), pr0.x_in, s1, xr, r.circles);
+  lineChart($("c2"), pr0.x_in, s2, xr, r.circles);
   planView($("c3"), r.circles, xr);
+  renderStructure(r);
 }
-function xRange(r){
+
+// ---------------------------------------------------------------- structure & mesh tab
+const LAYER_COLS = ["#f4e3b2", "#cfe3c6", "#c9d6e8", "#e8cfd6", "#e3d9c0", "#d6e8e4"];
+const layerFill = i => LAYER_COLS[i % LAYER_COLS.length];
+function modulusText(L){
+  if (L.k) return "k = [" + L.k.map(v => fmt(v, 2).replace(/\.?0+$/, "")).join(", ") + "]";
+  return L.E_psi == null ? "–" : fmt(L.E_psi, 0) + " psi";
+}
+function renderStructure(r){
+  // ---- layer inputs table
+  const nl = r.layers.length;
+  const anyNonlin = r.layers.some(L => L.k);
+  const head = ["Layer", "Type", "Thickness (in)", "Modulus", "ν", "Unit wt (pcf)"].concat(anyNonlin ? ["Mr floor", "K0", "resid (psi)"] : []);
+  let h = "<thead><tr>" + head.map(x => "<th>" + x + "</th>").join("") + "</tr></thead><tbody>";
+  r.layers.forEach((L, i) => {
+    const cells = [L.name, L.type,
+      (i === nl - 1 ? "— (half-space)" : fmt(L.thickness_in, 2).replace(/\.?0+$/, "")),
+      '<span class="mono">' + modulusText(L) + "</span>",
+      fmt(L.nu, 3).replace(/0+$/, "").replace(/\.$/, ".0"), fmt(L.unit_weight_pcf, 0)];
+    if (anyNonlin) cells.push(L.Mr_min_psi == null ? "" : fmt(L.Mr_min_psi, 0), L.k ? fmt(L.K0, 2) : "", L.residual_psi == null ? "" : fmt(L.residual_psi, 1));
+    h += "<tr>" + cells.map(c => "<td>" + c + "</td>").join("") + "</tr>";
+  });
+  $("layerTable").innerHTML = h + "</tbody>";
+
+  sectionChart($("sectionChart"), r);
+
+  // ---- mesh (nartfem only)
+  const mesh = (r.engines.nartfem && r.engines.nartfem.info) ? r.engines.nartfem.info.mesh : null;
+  if (mesh){
+    $("meshTitle").textContent = "Finite-element mesh (nartfem) — " + fmt(mesh.n_nodes, 0) + " nodes, " + fmt(mesh.n_elements, 0) + " elements";
+    meshChart($("meshChart"), r, mesh);
+  } else {
+    $("meshTitle").textContent = "Finite-element mesh (nartfem)";
+    $("meshChart").innerHTML = '<div class="meta" style="padding:16px 14px">The mesh is a nartfem concept. Choose <b>nartfem</b> or <b>Both</b> as the engine to see it — MatLEA is a closed-form layered-elastic solution with no mesh.</div>';
+  }
+}
+function depthLayout(r){
+  // cumulative depths of interfaces + a subgrade band to show
+  const th = r.layers.slice(0, -1).map(L => L.thickness_in);
+  const tops = [0]; for (const t of th) tops.push(tops[tops.length - 1] + t);
+  const Hs = tops[tops.length - 1];                                // structural thickness
+  const sgShow = Math.max(0.35 * Hs, 4);                           // subgrade band drawn
+  return {tops, Hs, Dshow: Hs + sgShow};
+}
+function sectionChart(el, r){
+  const {tops, Hs, Dshow} = depthLayout(r);
+  const H = 352, MT = 26, MB = 10, bandL = 150, bandR = W - 150;
+  const sy = z => MT + z / Dshow * (H - MT - MB);
+  let g = "";
+  // layer bands
+  r.layers.forEach((L, i) => {
+    const z0 = tops[i], z1 = (i < r.layers.length - 1) ? tops[i + 1] : Dshow;
+    g += '<rect x="' + bandL + '" y="' + sy(z0).toFixed(1) + '" width="' + (bandR - bandL) + '" height="' + (sy(z1) - sy(z0)).toFixed(1) + '" fill="' + layerFill(i) + '" stroke="#b7b4ab" stroke-width="1"/>';
+    const yc = (sy(z0) + sy(z1)) / 2;
+    const thk = (i < r.layers.length - 1) ? fmt(L.thickness_in, 2).replace(/\.?0+$/, "") + " in" : "half-space";
+    g += '<text x="' + (bandL + 12) + '" y="' + (yc - 3) + '" font-size="13" font-weight="600" fill="#0b0b0b">' + L.name + "</text>";
+    g += '<text x="' + (bandL + 12) + '" y="' + (yc + 14) + '" font-size="11.5" fill="#52514e">' + thk + " · " + modulusText(L) + " · ν " + fmt(L.nu, 2) + "</text>";
+  });
+  // depth axis (left) at interfaces
+  g += '<line x1="' + bandL + '" x2="' + bandL + '" y1="' + sy(0) + '" y2="' + sy(Dshow) + '" stroke="#85837c"/>';
+  for (const z of tops){
+    g += '<line x1="' + (bandL - 5) + '" x2="' + bandL + '" y1="' + sy(z) + '" y2="' + sy(z) + '" stroke="#85837c"/>';
+    g += '<text x="' + (bandL - 8) + '" y="' + (sy(z) + 4) + '" text-anchor="end" font-size="11.5" fill="#52514e">' + fmt(z, 1) + "</text>";
+  }
+  g += '<text x="' + (bandL - 8) + '" y="' + (sy(Dshow) - 4) + '" text-anchor="end" font-size="11" fill="#85837c">depth (in)</text>';
+  // load at the surface (merged contact extent), centered over the bands
+  const ext = contactExtents(r.circles);
+  const lo = Math.min(...ext.map(e => e[0])), hi = Math.max(...ext.map(e => e[1])), wspan = Math.max(hi - lo, 1);
+  const cx = (bandL + bandR) / 2, kx = Math.min((bandR - bandL) * 0.5 / (wspan), 18);
+  for (const e of ext) g += '<rect x="' + (cx + (e[0] - (lo + hi) / 2) * kx).toFixed(1) + '" y="' + (sy(0) - 7) + '" width="' + ((e[1] - e[0]) * kx).toFixed(1) + '" height="7" fill="#b3261e"/>';
+  g += '<text x="' + cx + '" y="' + (sy(0) - 11) + '" text-anchor="middle" font-size="11.5" fill="#b3261e">load</text>';
+  // critical planes
+  const zt = r.z_tensile_in, zc = r.z_subgrade_in;
+  g += '<line x1="' + bandR + '" x2="' + (bandR + 24) + '" y1="' + sy(zt) + '" y2="' + sy(zt) + '" stroke="#2a78d6" stroke-dasharray="4 3"/>';
+  g += '<text x="' + (bandR + 28) + '" y="' + (sy(zt) + 4) + '" font-size="11.5" fill="#2a78d6">ε tensile</text>';
+  g += '<line x1="' + bandR + '" x2="' + (bandR + 24) + '" y1="' + sy(zc) + '" y2="' + sy(zc) + '" stroke="#eb6834" stroke-dasharray="4 3"/>';
+  g += '<text x="' + (bandR + 28) + '" y="' + (sy(zc) + 4) + '" font-size="11.5" fill="#eb6834">ε subgrade</text>';
+  el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img">' + g + "</svg>";
+}
+function meshChart(el, r, mesh){
+  const {Hs} = depthLayout(r);
+  const a = mesh.radius_in;
+  const rmax = Math.min(mesh.width, Math.max(6 * a, 1.2 * (Math.max(...r.circles.map(c => c[0] + c[2])))));
+  const zmax = Math.min(mesh.depth, 1.35 * Hs);
+  const H = 314, MT = 24, MB = 30, ML2 = 46, MR2 = 12;
+  const sx = x => ML2 + x / rmax * (W - ML2 - MR2), sy = z => MT + z / zmax * (H - MT - MB);
+  const rl = mesh.r_lines.filter(v => v <= rmax + 1e-6), zl = mesh.z_lines.filter(v => v <= zmax + 1e-6);
+  const tops = depthLayout(r).tops;
+  let g = "";
+  // layer bands
+  r.layers.forEach((L, i) => {
+    const z0 = tops[i], z1 = (i < r.layers.length - 1) ? tops[i + 1] : zmax;
+    if (z0 >= zmax) return;
+    g += '<rect x="' + sx(0) + '" y="' + sy(z0).toFixed(1) + '" width="' + (sx(rmax) - sx(0)) + '" height="' + (sy(Math.min(z1, zmax)) - sy(z0)).toFixed(1) + '" fill="' + layerFill(i) + '" opacity="0.45"/>';
+  });
+  // grid lines
+  for (const rv of rl) g += '<line x1="' + sx(rv).toFixed(1) + '" x2="' + sx(rv).toFixed(1) + '" y1="' + sy(0) + '" y2="' + sy(zmax) + '" stroke="#9a988f" stroke-width="0.35"/>';
+  for (const zv of zl) g += '<line x1="' + sx(0) + '" x2="' + sx(rmax) + '" y1="' + sy(zv).toFixed(1) + '" y2="' + sy(zv).toFixed(1) + '" stroke="#9a988f" stroke-width="0.35"/>';
+  // interfaces bold
+  for (const z of mesh.interfaces) if (z <= zmax) g += '<line x1="' + sx(0) + '" x2="' + sx(rmax) + '" y1="' + sy(z) + '" y2="' + sy(z) + '" stroke="#333" stroke-width="1"/>';
+  // load patch (0..a) at the surface
+  g += '<rect x="' + sx(0) + '" y="' + (sy(0) - 6) + '" width="' + (sx(Math.min(a, rmax)) - sx(0)).toFixed(1) + '" height="6" fill="#b3261e"/>';
+  g += '<text x="' + sx(Math.min(a, rmax)) + '" y="' + (sy(0) - 9) + '" font-size="11" fill="#b3261e">load radius a = ' + fmt(a, 2) + " in</text>";
+  // axes
+  for (const z of mesh.interfaces.concat([0]).filter(z => z <= zmax)){
+    g += '<text x="' + (ML2 - 6) + '" y="' + (sy(z) + 4) + '" text-anchor="end" font-size="11" fill="#52514e">' + fmt(z, 1) + "</text>";
+  }
+  for (const t of niceTicks(0, rmax, 8)) if (t <= rmax) g += '<text x="' + sx(t) + '" y="' + (H - MB + 15) + '" text-anchor="middle" font-size="11" fill="#52514e">' + t + "</text>";
+  g += '<text x="' + ((ML2 + W - MR2) / 2) + '" y="' + (H - 2) + '" text-anchor="middle" font-size="11" fill="#85837c">radius r (in) — axisymmetric; depth axis in inches, shown to ' + fmt(zmax, 0) + " in of " + fmt(mesh.depth, 0) + " in total</text>";
+  el.innerHTML = '<svg viewBox="0 0 ' + W + " " + H + '" role="img">' + g + "</svg>";
+}
+function legend(el, series){
+  el.innerHTML = series.map(s => '<span style="color:' + s.color + '"><i class="' + (s.dash ? "dash" : "") + '" style="' +
+    (s.dash ? "" : "background:" + s.color) + '"></i><span style="color:var(--ink2)">' + s.name + "</span></span>").join("");
+}
+function xRange(r, prof){
   let lo = Infinity, hi = -Infinity;
   for (const c of r.circles){ lo = Math.min(lo, c[0] - c[2]); hi = Math.max(hi, c[0] + c[2]); }
   const m = Math.max(2.0 * (hi - lo), 12);
-  return [Math.max(r.profile.x_in[0], lo - m), Math.min(r.profile.x_in[r.profile.x_in.length - 1], hi + m)];
+  return [Math.max(prof.x_in[0], lo - m), Math.min(prof.x_in[prof.x_in.length - 1], hi + m)];
 }
 function niceTicks(lo, hi, n){
   const span = hi - lo || 1, step0 = Math.pow(10, Math.floor(Math.log10(span / n)));
@@ -324,7 +546,7 @@ function lineChart(el, X, series, xr, circles){
   for (const t of niceTicks(xr[0], xr[1], 10)) g += '<text x="' + sx(t) + '" y="' + (H - MB + 16) + '" text-anchor="middle" font-size="11.5" fill="#52514e">' + t + "</text>";
   g += '<text x="' + (ML + (W - ML - MR) / 2) + '" y="' + (H - 3) + '" text-anchor="middle" font-size="11.5" fill="#85837c">x, across the lane (in) — shaded: tire contact</text>';
   for (const s of series){
-    g += '<path d="' + idx.map((i, k) => (k ? "L" : "M") + sx(X[i]).toFixed(1) + " " + sy(s.y[i]).toFixed(1)).join("") + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round"/>';
+    g += '<path d="' + idx.map((i, k) => (k ? "L" : "M") + sx(X[i]).toFixed(1) + " " + sy(s.y[i]).toFixed(1)).join("") + '" fill="none" stroke="' + s.color + '" stroke-width="2" stroke-linejoin="round"' + (s.dash ? ' stroke-dasharray="6 4"' : "") + "/>";
   }
   g += '<line id="cx" y1="' + MT + '" y2="' + (H - MB) + '" stroke="#85837c" stroke-width="1" visibility="hidden"/>';
   series.forEach((s, k) => g += '<circle class="dot" r="4" fill="' + s.color + '" stroke="#fcfcfb" stroke-width="2" visibility="hidden"/>');
@@ -373,11 +595,30 @@ $("copyTable").onclick = async () => {
   try { await navigator.clipboard.writeText(text); setMsg("Table copied. Paste it into Excel.", "ok"); }
   catch(e){ download("nartfem_batch_results.tsv", text); }
 };
+function circlesBlock(){
+  const num = v => { const s = (+v).toFixed(4).replace(/\.?0+$/, ""); return s === "-0" ? "0" : s; };
+  const lines = RESULT.cases[SEL].circles.map(c =>
+    '    {"x_in": ' + num(c[0]) + ', "y_in": ' + num(c[1]) + ', "radius_in": ' + num(c[2]) + ', "pressure_psi": ' + num(c[3]) + "}");
+  return '"load": {\n  "type": "circles",\n  "circles": [\n' + lines.join(",\n") + "\n  ]\n}";
+}
+$("copyCircles").onclick = async () => {
+  const text = circlesBlock();
+  try {
+    await navigator.clipboard.writeText(text);
+    setMsg("Copied " + RESULT.cases[SEL].circles.length + ' circles as a "circles" load block. Paste it over the "load" block in the Input, then edit any x_in / y_in.', "ok");
+  } catch(e){ download("nartfem_circles_load.json", text + "\n", "application/json"); }
+};
 $("csvProfile").onclick = () => {
-  const r = RESULT.cases[SEL], p = r.profile;
-  const rows = [["x_in", "eps_xx_AC_bottom_microstrain (y=" + p.y_tensile_in + ")", "eps_yy_AC_bottom_microstrain (y=" + p.y_tensile_in + ")", "eps_zz_subgrade_top_microstrain (y=" + p.y_subgrade_in + ")"]];
-  p.x_in.forEach((x, i) => rows.push([x, p.eps_xx[i], p.eps_yy[i], p.eps_zz[i]]));
-  download("nartfem_profile.csv", csv(rows), "text/csv");
+  const r = RESULT.cases[SEL], engs = shownEngines(r), x = r.engines[engs[0]].profile.x_in;
+  const head = ["x_in"], cols = [];
+  for (const e of engs){
+    const p = r.engines[e].profile, lab = engs.length > 1 ? "_" + ENGMETA[e].label : "";
+    head.push("eps_xx_AC_bottom" + lab, "eps_yy_AC_bottom" + lab, "eps_zz_subgrade_top" + lab);
+    cols.push(p.eps_xx, p.eps_yy, p.eps_zz);
+  }
+  const rows = [head];
+  x.forEach((xv, i) => rows.push([xv].concat(cols.map(c => c[i]))));
+  download("strain_profile.csv", csv(rows), "text/csv");
 };
 </script>
 </body>

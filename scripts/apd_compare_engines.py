@@ -13,16 +13,25 @@ import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(HERE)
 
+# # ----------------------------------------------------------------------------- CONFIG
+# CONFIG = dict(
+#     RUN_DIR="runs/full",
+#     CASES=["FL_AC3_B5_SG4k_linear", "FL_AC3_B5_SG4k_noGG", "FL_AC3_B5_SG4k_GG", "EL_AC4_B8_SG15k_GGmid"],
+#     ENGINES=["matlea", "nartfem"],
+#     YEARS=[1, 5, 10, 20],
+#     GEOGRID_PAIRS=[("FL_AC3_B5_SG4k_noGG", "FL_AC3_B5_SG4k_GG")],
+#     PLOT=True,
+# )
+# # -------------------------------------------------------------------------------------
 # ----------------------------------------------------------------------------- CONFIG
 CONFIG = dict(
-    RUN_DIR="runs/full",
-    CASES=["FL_AC3_B5_SG4k_linear", "FL_AC3_B5_SG4k_noGG", "FL_AC3_B5_SG4k_GG", "EL_AC4_B8_SG15k_GGmid"],
+    RUN_DIR="/Users/Kutay/MEAPARuns/meapa_nartfem/MDOT_WBT_Study/out",
+    CASES=["FL_AC3_B5_SG4k_linear"],
     ENGINES=["matlea", "nartfem"],
-    YEARS=[1, 5, 10, 20],
-    GEOGRID_PAIRS=[("FL_AC3_B5_SG4k_noGG", "FL_AC3_B5_SG4k_GG")],
+    YEARS=[20],
+    GEOGRID_PAIRS=[],
     PLOT=True,
 )
-# -------------------------------------------------------------------------------------
 
 DISTRESS = [("FCbu_mo", "Bottom-up cracking (%)"), ("FCtd_mo", "Top-down cracking (ft/mile)"),
             ("rut_tot_AC_mo", "AC rut (in)"), ("rut_tot_BASE_mo", "Base rut (in)"),

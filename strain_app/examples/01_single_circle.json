@@ -2,7 +2,7 @@
   "name": "Single circle, 9,000 lb at 120 psi - AC 5 in / base 8 in / subbase 12 in",
   "load": {
     "type": "single",
-    "pressure_psi": 120.0,
+    "pressure_psi": 110.0,
     "radius_in": 4.886
   },
   "layers": [

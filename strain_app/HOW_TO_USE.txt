@@ -28,10 +28,22 @@ nartfem Strain Calculator - how to use
      - the strain profiles across the lane and the contact area that was used
    If the input has a mistake, a red message under the Input box says what to fix.
 
+3b. Choose the engine (the buttons next to Run)
+   nartfem  the finite-element solver (use this for stress-dependent bases)
+   MatLEA   layered elastic theory (needs a constant modulus E_psi per layer)
+   Both     runs both and overlays them on the charts (MatLEA dashed), with the
+            percent difference shown on the result tiles and the batch table.
+   MatLEA is skipped for a case it cannot handle; the reason is shown.
+
 4. Many runs at once (thickness / modulus study)
    Add a "sweep" block (see example "Batch: AC thickness x AC modulus"):
        "sweep": { "AC.thickness_in": [3, 5, 7, 9], "AC.E_psi": [200000, 400000, 800000] }
    Every combination is run. Use "Copy table" and paste into Excel, or "Download CSV".
+
+4b. See the structure and mesh
+   The "Structure & mesh" tab (top of the results) shows the layer inputs as a
+   table, a cross-section of the pavement with the load and the two critical
+   depths, and - for nartfem - the finite-element mesh.
 
 5. Keep your work
    "Save" stores the input as a .json file; "Download profile CSV" stores the curves.

@@ -1,12 +1,333 @@
 {
-  "name": "Wide-base 455 measured footprint, 9 ribs",
+  "name": "Wide-base 455 measured footprint, 9 ribs as circles (54 circles)",
   "load": {
-    "type": "footprint",
-    "rib_width_in": 1.34,
-    "rib_lengths_in": [6.2, 7.6, 7.9, 8.3, 8.4, 8.3, 8.4, 10.3, 6.3],
-    "rib_pressures_psi": [68, 103, 106, 113, 117, 113, 106, 103, 68],
-    "groove_width_in": 0.0,
-    "n_tires": 1
+    "type": "circles",
+    "circles": [
+      {
+        "x_in": -6.0052,
+        "y_in": -2.909,
+        "radius_in": 0.7273,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": -6.0052,
+        "y_in": -1.4545,
+        "radius_in": 0.7273,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": -6.0052,
+        "y_in": 0,
+        "radius_in": 0.7273,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": -6.0052,
+        "y_in": 1.4545,
+        "radius_in": 0.7273,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": -6.0052,
+        "y_in": 2.909,
+        "radius_in": 0.7273,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": -3.6752,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": -2.2051,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": -0.735,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": 0.735,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": 2.2051,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -4.5429,
+        "y_in": 3.6752,
+        "radius_in": 0.735,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": -3.747,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": -2.2482,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": -0.7494,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": 0.7494,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": 2.2482,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -3.0584,
+        "y_in": 3.747,
+        "radius_in": 0.7494,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": -3.8407,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": -2.3044,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": -0.7681,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": 0.7681,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": 2.3044,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": -1.5409,
+        "y_in": 3.8407,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 0,
+        "y_in": -3.8638,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 0,
+        "y_in": -2.3183,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 0,
+        "y_in": -0.7728,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 0,
+        "y_in": 0.7728,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 0,
+        "y_in": 2.3183,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 0,
+        "y_in": 3.8638,
+        "radius_in": 0.7728,
+        "pressure_psi": 117
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": -3.8407,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": -2.3044,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": -0.7681,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": 0.7681,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": 2.3044,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 1.5409,
+        "y_in": 3.8407,
+        "radius_in": 0.7681,
+        "pressure_psi": 113
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": -3.8638,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": -2.3183,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": -0.7728,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": 0.7728,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": 2.3183,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 3.0818,
+        "y_in": 3.8638,
+        "radius_in": 0.7728,
+        "pressure_psi": 106
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": -5.1874,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": -3.7053,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": -2.2232,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": -0.7411,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": 0.7411,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": 2.2232,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": 3.7053,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 4.5956,
+        "y_in": 5.1874,
+        "radius_in": 0.7411,
+        "pressure_psi": 103
+      },
+      {
+        "x_in": 6.0698,
+        "y_in": -2.9324,
+        "radius_in": 0.7331,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": 6.0698,
+        "y_in": -1.4662,
+        "radius_in": 0.7331,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": 6.0698,
+        "y_in": 0,
+        "radius_in": 0.7331,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": 6.0698,
+        "y_in": 1.4662,
+        "radius_in": 0.7331,
+        "pressure_psi": 68
+      },
+      {
+        "x_in": 6.0698,
+        "y_in": 2.9324,
+        "radius_in": 0.7331,
+        "pressure_psi": 68
+      }
+    ]
   },
   "layers": [
     {

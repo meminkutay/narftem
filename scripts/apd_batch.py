@@ -25,19 +25,33 @@ ROOT = os.path.dirname(HERE)
 if ROOT not in sys.path:
     sys.path.insert(0, ROOT)
 
-# ----------------------------------------------------------------------------- CONFIG
-INPUT_DIR = "/Users/Kutay/MEAPARuns/meapa_nartfem/no_gg_2"
+# # ----------------------------------------------------------------------------- CONFIG
+# INPUT_DIR = "/Users/Kutay/MEAPARuns/meapa_nartfem/no_gg_2"
+# CONFIG = dict(
+#     INPUT_DIR=INPUT_DIR,  # folder with the input JSONs (repo-relative or absolute)
+#     PATTERN="*.json",  # glob inside INPUT_DIR ("*.apd.json" to skip legacy files)
+#     ENGINES=["nartfem"],  # one run per engine per input: "nartfem", "matlea", or "auto"
+#     YEARS=None,  # None -> design life of each input
+#     OUT_DIR=f"{INPUT_DIR}/out",
+#     JOBS=1,  # runs in flight at the same time (processes)
+#     LOAD_SCALING=None,  # None -> input's; "linear" | "power"
+#     SKIP_EXISTING=True,  # skip a job whose -output.json already exists
+# )
+# # -------------------------------------------------------------------------------------
+
+INPUT_DIR = "/Users/Kutay/MEAPARuns/meapa_nartfem/MDOT_WBT_Study"
 CONFIG = dict(
     INPUT_DIR=INPUT_DIR,  # folder with the input JSONs (repo-relative or absolute)
     PATTERN="*.json",  # glob inside INPUT_DIR ("*.apd.json" to skip legacy files)
-    ENGINES=["nartfem"],  # one run per engine per input: "nartfem", "matlea", or "auto"
+    ENGINES=["nartfem", "matlea"],  # one run per engine per input: "nartfem", "matlea", or "auto"
     YEARS=None,  # None -> design life of each input
     OUT_DIR=f"{INPUT_DIR}/out",
-    JOBS=1,  # runs in flight at the same time (processes)
+    JOBS=2,  # runs in flight at the same time (processes)
     LOAD_SCALING=None,  # None -> input's; "linear" | "power"
     SKIP_EXISTING=True,  # skip a job whose -output.json already exists
 )
 # -------------------------------------------------------------------------------------
+
 
 SUMMARY_COLS = [("FCbu_mo", "BU crack %"), ("FCtd_mo", "TD crack ft/mi"), ("rut_tot_AC_mo", "AC rut in"),
                 ("rut_tot_BASE_mo", "base rut in"), ("rut_tot_SUBG_mo", "subg rut in"), ("rutTOT_mo", "total rut in"),

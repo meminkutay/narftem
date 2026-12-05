@@ -301,22 +301,37 @@ def _frozen_dict(d, model, res, r_avg):
     return dd, summary
 
 
-# ============================================================================ one analysis
-def analyze(d, log=print):
-    """Run one model dict; returns a JSON-serializable result dict."""
-    if not isinstance(d, dict):
-        raise InputError("The input must be a JSON object { ... }.")
-    load = build_load(d.get("load"))
-    C = load["circles"]
-    for n in load["notes"]:
-        log(n)
-    model0 = build_model(d, C[0, 2], C[0, 3])
-    nonlinear = any(L.is_nonlinear for L in model0.layers)
-    n_ac = asphalt_bottom_layer(d, model0)
-    thc = model0.thickness_cum
-    z_t, z_c = float(thc[n_ac - 1]), float(thc[-1])
+def mesh_summary(res):
+    """Light description of a nartfem mesh for the browser: the node r- and z-lines (the mesh is a
+    structured graded grid, so these lines fully define it), plus counts and the layer interfaces."""
+    mesh, model = res.mesh, res.model
+    r = np.unique(np.round(mesh.nodes[:, 0], 5))
+    z = np.unique(np.round(-mesh.nodes[:, 1], 5))              # depths, positive down
+    return dict(r_lines=r.tolist(), z_lines=z.tolist(),
+                n_nodes=int(mesh.n_nodes), n_elements=int(mesh.n_elements),
+                radius_in=float(model.radius_in), width=float(r.max()), depth=float(z.max()),
+                interfaces=[float(v) for v in model.thickness_cum], source=getattr(mesh, "source", "generated"))
 
-    # ---- evaluation grid
+
+def layer_inputs(model0):
+    """Per-layer inputs for display (name, type, thickness, modulus, Poisson, unit weight)."""
+    out = []
+    for i, L in enumerate(model0.layers):
+        out.append(dict(
+            name=L.name, type=L.type,
+            thickness_in=(float(L.thickness_in) if i < model0.n_layers - 1 else None),
+            E_psi=(float(L.E_psi) if L.E_psi else None),
+            k=[float(v) for v in L.k] if getattr(L, "k", None) else None,
+            nu=float(L.nu), unit_weight_pcf=float(L.unit_weight_pcf),
+            K0=float(L.K0), residual_psi=(float(L.residual_psi) if L.residual_psi is not None else None),
+            Mr_min_psi=(float(L.Mr_min_psi) if L.Mr_min_psi is not None else None)))
+    return out
+
+
+# ============================================================================ one analysis
+def _grid(d, C, z_c):
+    """Evaluation grid (X across the lane, Y along travel), the superposition reach and the FE
+    domain width - all engine-independent, so nartfem and MatLEA are compared on the same grid."""
     rmax_c = float(C[:, 2].max())
     x_lo, x_hi = float(C[:, 0].min()), float(C[:, 0].max())
     y_lo, y_hi = float(C[:, 1].min()), float(C[:, 1].max())
@@ -327,13 +342,19 @@ def analyze(d, log=print):
     half = 0.5 * (y_hi - y_lo) + rmax_c
     Y = y_mid + (np.linspace(0, half, 9) if sym_y else np.linspace(-half, half, 17))
     reach = 1.05 * math.hypot(X[-1] - X[0], Y[-1] - Y[0])
-
-    # ---- domain width: the default 40 x radius is too small for the small circles of a footprint
     r_group = math.sqrt(float(np.sum(C[:, 2] ** 2)))                 # radius of one circle with the total contact area
     width_user = (d.get("domain") or {}).get("width_in")
     width = float(width_user) if width_user else max(40 * rmax_c, 40 * r_group, 4 * reach)
     if width < 1.5 * reach:
         raise InputError("domain.width_in = %.0f in is too small for this load (use at least %.0f in, or null)." % (width, 2 * reach))
+    return X, Y, reach, width
+
+
+def _nartfem_profiles(d, load, C, radii, model0, nonlinear, n_ac, z_t, z_c, reach, width, log):
+    """Radial strain profiles from nartfem.axi: profiles[radius] = (Profile, p_ref), plus info."""
+    info = dict(method="", converged=True, iterations=0, moduli=[])
+    profiles = {}
+    identical = radii.size == 1 and np.unique(np.round(C[:, 3], 9)).size == 1
 
     def solve(dd, radius, pressure, tag):
         m = build_model(dd, radius, pressure)
@@ -345,13 +366,9 @@ def analyze(d, log=print):
             log("WARNING (%s): %s" % (tag, w.message))
         return m, res
 
-    info = dict(method="", converged=True, iterations=0, moduli=[])
-    radii = np.unique(np.round(C[:, 2], 9))
-    profiles = {}                                                    # radius -> (Profile, reference pressure)
-    identical = radii.size == 1 and np.unique(np.round(C[:, 3], 9)).size == 1
-
-    def record(res, m):
+    def record(res):
         info["converged"] = bool(res.converged); info["iterations"] = int(res.iterations)
+        info["mesh"] = mesh_summary(res)
         info["moduli"] = [dict(layer=r["layer"], name=r["name"], mean_all=float(r["mean_all"]),
                                mean_near=float(r["mean_near"])) for r in res.layer_summary(log=None)]
         if nonlinear:
@@ -361,7 +378,7 @@ def analyze(d, log=print):
     if len(C) == 1:
         info["method"] = "single circle, axisymmetric nartfem solution" + (" (nonlinear)" if nonlinear else "")
         m, res = solve(d, C[0, 2], C[0, 3], "single")
-        record(res, m)
+        record(res)
         profiles[radii[0]] = (Profile(res, m, z_t, z_c, reach), C[0, 3])
     elif nonlinear and identical:
         info["method"] = "%d identical circles, iterated superposition with stress-dependent moduli" % len(C)
@@ -371,7 +388,7 @@ def analyze(d, log=print):
             res, _ = run_multitire(m, [(c[0], c[1]) for c in C], log=lambda *a, **k: None)
         for w in wl:
             log("WARNING: %s" % w.message)
-        record(res, m)
+        record(res)
         profiles[radii[0]] = (Profile(res, m, z_t, z_c, reach), C[0, 3])
     else:
         dd = d
@@ -392,10 +409,10 @@ def analyze(d, log=print):
                     res, _ = run_multitire(m, [(t[0], t[1]) for t in T], log=lambda *a, **k: None)
             for w in wl:
                 log("WARNING: %s" % w.message)
-            record(res, m)
+            record(res)
             dd, summ = _frozen_dict(d, m, res, r_eq)
-            for s in summ:
-                log("  frozen modulus, " + s)
+            for sline in summ:
+                log("  frozen modulus, " + sline)
             info["method"] = "%d circles, superposition on the modulus profile of the equivalent-circle nonlinear solution" % len(C)
         else:
             info["method"] = "%d circles (%d distinct radii), linear superposition" % (len(C), radii.size)
@@ -405,9 +422,12 @@ def analyze(d, log=print):
             m, res = solve(dd, a, p_ref, "radius %.3f" % a)
             profiles[a] = (Profile(res, m, z_t, z_c, reach), p_ref)
             if not nonlinear and j == 0:
-                record(res, m)
+                record(res)
+    return profiles, info
 
-    # ---- superposition
+
+def _assemble(d, load, C, radii, profiles, model0, n_ac, z_t, z_c, X, Y, info, nonlinear, engine, log):
+    """Superpose the per-radius profiles over all circles and extract the critical strains."""
     XX, YY = np.meshgrid(X, Y, indexing="ij")
     exx = np.zeros(XX.shape); eyy = np.zeros(XX.shape); exy = np.zeros(XX.shape)
     ezz = np.zeros(XX.shape); ezz_ab = np.zeros(XX.shape)
@@ -429,11 +449,10 @@ def analyze(d, log=print):
     p_zz, k_zz = peak(ezz, "min"); p_zza, _ = peak(ezz_ab, "min")
     jt = k_e1[1]; jc = k_zz[1]
     result = dict(
-        name=str(d.get("name", "")), load_type=load["kind"], n_circles=int(len(C)),
+        name=str(d.get("name", "")), load_type=load["kind"], n_circles=int(len(C)), engine=engine,
         total_load_lb=load["total_load_lb"], circles=np.round(C, 5).tolist(),
         asphalt_bottom_layer=n_ac, z_tensile_in=z_t, z_subgrade_in=z_c,
-        layers=[dict(name=L.name, type=L.type, thickness_in=(float(L.thickness_in) if i < model0.n_layers - 1 else None))
-                for i, L in enumerate(model0.layers)],
+        layers=layer_inputs(model0),
         info=info, nonlinear=bool(nonlinear),
         critical=dict(eps_xx_max=p_xx, eps_yy_max=p_yy, eps_h_principal_max=p_e1,
                       eps_h_max=(p_xx if p_xx["value"] >= p_yy["value"] else p_yy),
@@ -442,9 +461,39 @@ def analyze(d, log=print):
         profile=dict(x_in=np.round(X, 4).tolist(), y_lines_in=np.round(Y, 4).tolist(), y_tensile_in=float(Y[jt]), y_subgrade_in=float(Y[jc]),
                      eps_xx=np.round(exx[:, jt] * MICRO, 4).tolist(), eps_yy=np.round(eyy[:, jt] * MICRO, 4).tolist(),
                      eps_zz=np.round(ezz[:, jc] * MICRO, 4).tolist()))
-    log("asphalt bottom (z = %.3f in): max eps_xx %+.1f, max eps_yy %+.1f microstrain" % (z_t, p_xx["value"], p_yy["value"]))
-    log("subgrade top   (z = %.3f in): eps_zz %+.1f microstrain" % (z_c, p_zz["value"]))
+    tag = {"nartfem": "nartfem", "matlea": "MatLEA"}.get(engine, engine)
+    log("%s - asphalt bottom (z = %.3f in): max eps_xx %+.1f, max eps_yy %+.1f microstrain" % (tag, z_t, p_xx["value"], p_yy["value"]))
+    log("%s - subgrade top   (z = %.3f in): eps_zz %+.1f microstrain" % (tag, z_c, p_zz["value"]))
     return result
+
+
+def analyze(d, log=print, engine="nartfem"):
+    """Run one model dict with one engine ("nartfem" or "matlea"); returns a result dict."""
+    if not isinstance(d, dict):
+        raise InputError("The input must be a JSON object { ... }.")
+    load = build_load(d.get("load"))
+    C = load["circles"]
+    for n in load["notes"]:
+        log(n)
+    model0 = build_model(d, C[0, 2], C[0, 3])
+    nonlinear = any(L.is_nonlinear for L in model0.layers)
+    n_ac = asphalt_bottom_layer(d, model0)
+    thc = model0.thickness_cum
+    z_t, z_c = float(thc[n_ac - 1]), float(thc[-1])
+    X, Y, reach, width = _grid(d, C, z_c)
+    radii = np.unique(np.round(C[:, 2], 9))
+    if engine == "matlea":
+        try:
+            from matlea_strains import matlea_profiles
+        except ImportError:
+            from .matlea_strains import matlea_profiles
+        profiles, info = matlea_profiles(d, load, C, radii, model0, n_ac, z_t, z_c, reach, width, log)
+        nonlinear = False
+    elif engine == "nartfem":
+        profiles, info = _nartfem_profiles(d, load, C, radii, model0, nonlinear, n_ac, z_t, z_c, reach, width, log)
+    else:
+        raise InputError('Unknown engine "%s" (use "nartfem" or "matlea").' % engine)
+    return _assemble(d, load, C, radii, profiles, model0, n_ac, z_t, z_c, X, Y, info, nonlinear, engine, log)
 
 
 # ============================================================================ sweep (batch)
@@ -499,29 +548,57 @@ def expand_sweep(d):
     return cases
 
 
-def summary_row(label, r):
-    c = r["critical"]
+ENGINES = ("nartfem", "matlea")
+_SHARED_KEYS = ("name", "load_type", "n_circles", "total_load_lb", "circles",
+                "asphalt_bottom_layer", "z_tensile_in", "z_subgrade_in", "layers")
+
+
+def summary_row(label, case, engines):
+    """One batch-table row: the sweep labels plus the headline strains of each engine."""
     row = dict(label)
-    row.update({"eps_xx_max": c["eps_xx_max"]["value"], "eps_yy_max": c["eps_yy_max"]["value"],
-                "eps_h_max": c["eps_h_max"]["value"], "eps_zz_subgrade": c["eps_zz_subgrade"]["value"],
-                "eps_zz_above_interface": c["eps_zz_above_interface"]["value"],
-                "converged": r["info"]["converged"]})
+    for eng in engines:
+        e = case["engines"].get(eng, {})
+        c = e.get("critical")
+        row[eng + "_eps_h_max"] = c["eps_h_max"]["value"] if c else None
+        row[eng + "_eps_zz_subgrade"] = c["eps_zz_subgrade"]["value"] if c else None
+        row[eng + "_converged"] = e.get("info", {}).get("converged", None) if c else None
+        if not c:
+            row[eng + "_skipped"] = e.get("skipped", "")
     return row
 
 
-def run_all(d, log=print, progress=None, cancelled=None):
-    """Run the input (single case or sweep).  Returns dict(cases=[...], rows=[...], sweep_keys=[...])."""
+def run_all(d, log=print, progress=None, cancelled=None, engines=("nartfem",)):
+    """Run the input (single case or sweep) with one or both engines.
+
+    Returns dict(cases=[...], rows=[...], sweep_keys=[...], engines=[...]).  Each case carries the
+    shared fields once and an ``engines`` map {engine: {critical, profile, info, nonlinear}} (or
+    {skipped: reason} where an engine could not run that case)."""
+    engines = [e for e in ENGINES if e in engines] or ["nartfem"]
     cases = expand_sweep(d)
-    out = dict(cases=[], rows=[], sweep_keys=list(cases[0][0]) if cases and cases[0][0] else [])
+    out = dict(cases=[], rows=[], sweep_keys=list(cases[0][0]) if cases and cases[0][0] else [], engines=engines)
     for i, (label, dd) in enumerate(cases):
         if cancelled and cancelled():
             log("stopped by the user."); break
         if len(cases) > 1:
             log("")
             log("=== case %d of %d: %s" % (i + 1, len(cases), ", ".join("%s = %s" % kv for kv in label.items())))
-        r = analyze(dd, log=log)
-        r["label"] = label
-        out["cases"].append(r); out["rows"].append(summary_row(label, r))
+        shared, per = None, {}
+        for eng in engines:
+            if len(engines) > 1:
+                log("--- %s ---" % {"nartfem": "nartfem", "matlea": "MatLEA"}[eng])
+            try:
+                r = analyze(dd, log=log, engine=eng)
+            except InputError as e:
+                if eng == "matlea" and "nartfem" in engines:         # comparison run: keep nartfem, note MatLEA
+                    per[eng] = dict(skipped=str(e)); log("MatLEA skipped: " + str(e)); continue
+                raise
+            shared = shared or r
+            per[eng] = dict(critical=r["critical"], profile=r["profile"], info=r["info"], nonlinear=r["nonlinear"])
+        if shared is None:
+            continue
+        case = {k: shared[k] for k in _SHARED_KEYS}
+        case["label"] = label; case["engines"] = per
+        out["cases"].append(case); out["rows"].append(summary_row(label, case, engines))
         if progress:
             progress(i + 1, len(cases))
     return out

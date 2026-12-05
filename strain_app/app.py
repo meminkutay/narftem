@@ -6,6 +6,7 @@ closed (or with the Quit button).
 """
 from __future__ import annotations
 import json
+import math
 import os
 import socket
 import sys
@@ -27,6 +28,17 @@ APP_NAME = "nartfem Strain Calculator"
 IDLE_EXIT_S = 240          # quit when the page has not been heard from for this long (and nothing is running)
 
 
+def _finite(o):
+    """Recursively replace NaN/Infinity floats with None so the payload is valid JSON."""
+    if isinstance(o, float):
+        return o if math.isfinite(o) else None
+    if isinstance(o, dict):
+        return {k: _finite(v) for k, v in o.items()}
+    if isinstance(o, (list, tuple)):
+        return [_finite(v) for v in o]
+    return o
+
+
 class Job:
     def __init__(self):
         self.lock = threading.Lock()
@@ -41,7 +53,7 @@ class Job:
         self.t0 = 0.0
         self.elapsed = 0.0
 
-    def start(self, data):
+    def start(self, data, engines=("nartfem",)):
         with self.lock:
             if self.running:
                 return False
@@ -50,6 +62,7 @@ class Job:
             self.result, self.error = None, None
             self.id += 1
             self.t0 = time.time()
+            self.engines = engines
         threading.Thread(target=self._work, args=(data,), daemon=True).start()
         return True
 
@@ -61,7 +74,8 @@ class Job:
 
     def _work(self, data):
         try:
-            self.result = ns.run_all(data, log=self._log, progress=self._progress, cancelled=lambda: self.cancel)
+            self.result = ns.run_all(data, log=self._log, progress=self._progress, cancelled=lambda: self.cancel,
+                                      engines=self.engines)
         except ns.InputError as e:
             self.error = str(e)
         except Exception as e:                                # no traceback: nothing about the code is shown
@@ -97,7 +111,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def _send(self, body, ctype="application/json", code=200):
         if not isinstance(body, (bytes, bytearray)):
-            body = json.dumps(body).encode("utf-8")
+            # NaN / Infinity are not valid JSON and break the browser's JSON.parse; send null instead.
+            body = json.dumps(_finite(body)).encode("utf-8")
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
@@ -141,13 +156,14 @@ class Handler(BaseHTTPRequestHandler):
             data, err = parse_json(body.get("text", ""))
             if err:
                 self._send(dict(ok=False, error=err)); return
+            engines = [e for e in ("nartfem", "matlea") if e in (body.get("engines") or ["nartfem"])] or ["nartfem"]
             try:
                 n = len(ns.expand_sweep(data)) if isinstance(data, dict) else 0     # early input check
                 if isinstance(data, dict):
                     ns.build_load(data.get("load"))
             except ns.InputError as e:
                 self._send(dict(ok=False, error=str(e))); return
-            if not JOB.start(data):
+            if not JOB.start(data, engines=engines):
                 self._send(dict(ok=False, error="An analysis is already running.")); return
             self._send(dict(ok=True, id=JOB.id, total=n))
         elif path == "/api/stop":
@@ -211,10 +227,10 @@ def main(open_browser=True, port=None):
 def selftest():
     """Run every example once and print the critical strains (checks a packaged build)."""
     for ex in EXAMPLES:
-        out = ns.run_all(ex["data"], log=lambda *a: None)
+        out = ns.run_all(ex["data"], log=lambda *a: None, engines=["nartfem"])
         r = out["rows"][0]
         print("%-48s cases %2d   tensile %8.1f   subgrade %9.1f microstrain" % (
-            ex["label"][:48], len(out["rows"]), r["eps_h_max"], r["eps_zz_subgrade"]), flush=True)
+            ex["label"][:48], len(out["rows"]), r["nartfem_eps_h_max"], r["nartfem_eps_zz_subgrade"]), flush=True)
     print("self-test finished.")
 
 
