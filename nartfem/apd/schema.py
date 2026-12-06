@@ -69,6 +69,22 @@ of nartfem; nothing is converted on input except where stated).
       }
     }
 
+Optional fields of the unbound layers (all engines unless noted):
+  "role": "SUB" on a layer with a thickness   a finite subgrade layer (compacted subgrade): sublayered
+                    like a base; its rutting uses the subgrade coefficient briS and is reported
+                    as subgrade rutting.
+  "sublayers_in": [8, 4]   explicit sublayer thicknesses of an unbound layer (sum = thickness_in)
+                    instead of the 2-in rule.  On the LAST layer: finite sublayers of the subgrade
+                    on top of the semi-infinite rest, e.g. [24, 24, 24]; the subgrade rutting is
+                    then strain at mid-depth x thickness in these sublayers and the "top and 6 in
+                    below" exponential only below them (the Pavement ME scheme).
+  "E_monthly_psi": [..]    modulus of every month of the analysis (month 1 = opening month), used
+                    instead of E_psi in the structural analysis; one list for the layer or a list
+                    of lists, one per sublayer of "sublayers_in" (last layer: one more, for the
+                    semi-infinite rest).  matlea engine only.  E_psi stays the reference modulus.
+Options in analysis.response_engine: round_daily_axles, unbound_rut_modulus, rut_wander (see
+DEFAULT_ENGINE_OPTIONS).  The output lists the rutting of every layer in "rut_layers_mo".
+
 ``engine = "auto"`` uses MatLEA when every layer is "elastic"/"elastic_depth" without geogrids
 and nartfem.axi.multitire otherwise.
 """
@@ -154,6 +170,13 @@ def validate(d: dict):
             raise ValueError("layer %d: 'thermal' block (conductivity, heat_capacity) is required" % i)
         if L.get("type", "elastic") in ("universal", "ktheta") and not L.get("k"):
             raise ValueError("layer %d: nonlinear layer needs 'k'" % i)
+        if r in ("AC", "EAC", "CSM") and ("sublayers_in" in L or "E_monthly_psi" in L):
+            raise ValueError("layer %d: sublayers_in / E_monthly_psi are for unbound layers" % i)
+        if L.get("sublayers_in") and i < len(layers) - 1 and abs(sum(L["sublayers_in"]) - L["thickness_in"]) > 1e-6:
+            raise ValueError("layer %d: sublayers_in must sum to thickness_in" % i)
+    for i, r in enumerate(roles[:-1]):
+        if r == "SUB" and any(q != "SUB" for q in roles[i:]):
+            raise ValueError("layer %d: a finite subgrade layer (role SUB) must lie directly on the subgrade" % i)
     t = d["traffic"]
     for key in ("aadtt", "classes", "class_pct", "growth", "axles_per_truck", "mdf", "spectra",
                 "tire_pressure_psi", "dual_spacing_in", "axle_spacing_in", "speed_mph", "open_month"):
@@ -187,6 +210,11 @@ DEFAULT_ENGINE_OPTIONS: Dict = {
                                    # under a stiff AC layer (see nartfem/apd/README.md, known issues)
     "matlea_scaled": True,         # overflow-safe MatLEA path (equal to the original to ~1e-15); False = original algorithm
     "subgrade_split_in": 6.0,      # node row at h + 6 in (nartfem-apd 2nd subgrade point; 0 = off), see engine_nartfem.build_model
+    # --- options added for the comparison with Pavement ME; the defaults are the original behaviour
+    "round_daily_axles": True,     # axles per day of every class / load bin rounded to an integer (False: fractional)
+    "unbound_rut_modulus": "current",  # modulus behind the unbound rutting parameters (water content): "current" =
+                                   # modulus of the climate case | "input" = E_psi of the layer (differs only with E_monthly_psi)
+    "rut_wander": "none",          # wheel wander on the rutting strains: "none" | "ac" (AC sublayers) | "all"
 }
 
 

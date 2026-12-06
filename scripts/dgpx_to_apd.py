@@ -13,8 +13,19 @@ What is computed, not copied (details in the "conversion" block of each JSON):
     viscosity-based shift factor is fitted with the quadratic form of nartfem-apd; the mix phase
     angle (thermal cracking only) comes from the slope of the master curve.
   * calibration coefficients that depend on AC thickness or mean annual air temperature.
-  * a compacted subgrade layer with the same modulus and Poisson's ratio as the subgrade is
-    merged into the subgrade (identical in a layered elastic analysis).
+
+Choices in CONFIG that make the run comparable with the Pavement ME run of the same file:
+  CLIMATE_SOURCE "dgpx"     the hourly record stored in the dgpx (the one Pavement ME used, with
+                            its elevation correction) is written to OUT_DIR/climate/ and the
+                            calendar years are kept (month 1 = the opening month of the opening year);
+                            "hcm" points to CFM-<station id>.hcm instead.
+  UNBOUND_SUBLAYERS "pme"   sublayer thicknesses of the unbound layers and of the subgrade taken
+                            from the Pavement ME run output (Report.json); without a run output
+                            the subgrade gets SUBGRADE_SUBLAYERS_IN.  None = nartfem-apd defaults.
+  UNBOUND_MODULI "pme_monthly"   monthly moduli of every unbound sublayer from the Pavement ME run
+                            output (its moisture / frost model); "input" = the constant dgpx value.
+  ENGINE_OPTIONS            round_daily_axles, unbound_rut_modulus, rut_wander.
+A compacted subgrade layer is kept as a finite layer with role SUB.
 Needs only numpy.
 """
 from __future__ import annotations
@@ -22,6 +33,8 @@ import argparse
 import ast
 import csv
 import glob
+import gzip
+import hashlib
 import json
 import math
 import os
@@ -32,11 +45,18 @@ import numpy as np
 
 # ----------------------------------------------------------------------------- CONFIG
 CONFIG = dict(
-    DGPX="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Inputs_dgpx/1_D__IRI_Rutting.dgpx",  # file or folder
-    OUT_DIR="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Inputs_apd_json",
-    HCM_DIR="/Users/Kutay/HCM",  # climate files and MERRA2LIST.csv (looked up at conversion)
-    CLIMATE_FOLDER_IN_JSON="/Users/Kutay/HCM",  # written to climate.folder (path used at run time)
-    PME_OUTPUT_DIR="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Outputs",  # optional check; None = skip
+    DGPX="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Inputs_dgpx/",  # file or folder
+    OUT_DIR="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Inputs_apd_json_v2",  # (first conversion: Inputs_apd_json)
+    HCM_DIR="/Users/Kutay/HCM",  # MERRA2LIST.csv (time zone) and, for CLIMATE_SOURCE "hcm", the climate files
+    CLIMATE_SOURCE="dgpx",  # "dgpx": hourly record of the dgpx -> OUT_DIR/climate/*.csv.gz | "hcm": CFM-<id>.hcm
+    CLIMATE_FOLDER_IN_JSON="/Users/Kutay/HCM",  # climate.folder for "hcm" (path used at run time)
+    PME_OUTPUT_DIR="/Users/Kutay/Documents/_Pavement_ME_runs_local/Flexible/Outputs",  # Pavement ME run outputs; None = none
+    UNBOUND_SUBLAYERS="pme",  # "pme": sublayers of the Pavement ME run | None: nartfem-apd defaults (2-in rule, no subgrade sublayers)
+    SUBGRADE_SUBLAYERS_IN=[24.0, 24.0, 24.0],  # subgrade sublayers when UNBOUND_SUBLAYERS is "pme" but there is no run output
+    UNBOUND_MODULI="pme_monthly",  # "pme_monthly": monthly moduli of the Pavement ME run | "input": constant dgpx value
+    ENGINE_OPTIONS=dict(round_daily_axles=False,  # keep fractional axle counts (Pavement ME does)
+                        unbound_rut_modulus="input",  # rutting parameters from the input modulus (Pavement ME does)
+                        rut_wander="ac"),  # wheel wander on AC rutting strains
     TEMPLATE="examples/apd/FL_AC3_B5_SG4k_linear.apd.json",  # repo-relative; source of solver / stdev defaults
     ENGINE="matlea",  # like-for-like against Pavement ME (layered elastic)
 )
@@ -215,7 +235,22 @@ def ac_block(asph, layer_no, notes):
 
 
 # ----------------------------------------------------------------------------- structure
-def structure(root, notes):
+def pme_unbound(folder):
+    """Unbound sublayers of a Pavement ME run (Report.json): {layer number: [(thickness_in, [modulus per month])]}."""
+    f = os.path.join(folder, "Report.json") if folder else None
+    if not f or not os.path.exists(f):
+        return None
+    with open(f) as fh:
+        R = json.load(fh)
+    out = {}
+    for sl in R.get("SublayerModulusData", {}).get("sublayers", []):
+        if sl["material_kind"] in ("unbound_base", "subgrade"):
+            out.setdefault(int(sl["position_number_of_containing_layer"]), []).append(
+                (float(sl["thickness"]), [float(x) for x in sl["modulus_per_month"]]))
+    return out or None
+
+
+def structure(root, notes, pme=None, sublayers="pme", sg_default=None, moduli="input"):
     dp = root.find("designProject")
     L = sorted(dp.find("designLayer"), key=lambda e: int(e.findtext("layerLevel")))
     types = [int(e.findtext("layerType")) for e in L]
@@ -252,7 +287,7 @@ def structure(root, notes):
                 raise Unsupported(
                     "layer %d: %d modulus values (monthly input) - one annual value expected" % (i + 1, len(uv)))
             lay = {"name": (u.findtext("displayName") or "").strip(), "type": "elastic",
-                   "role": "SUB" if i == len(L) - 1 else "BASE",
+                   "role": "SUB" if t == 5 else "BASE",
                    "thickness_in": th, "E_psi": _f(uv[0], "unbValue"), "nu": _f(u, "poisson"),
                    "unit_weight_pcf": round(_f(u, "unitWeight"), 2),
                    "thermal": {"conductivity": _f(u, "thermalConductivity"), "heat_capacity": _f(u, "heatCapacity")},
@@ -262,20 +297,51 @@ def structure(root, notes):
             raise Unsupported("layer type %d" % t)
     if types[-1] != 5 or layers[-1]["thickness_in"] > 0:
         raise Unsupported("last layer is not a semi-infinite subgrade")
-    # compacted subgrade layer(s) on top of the subgrade
-    while len(layers) > 2 and layers[-2].get("_pme_type") == 5:
-        up, sub = layers[-2], layers[-1]
-        if up["E_psi"] == sub["E_psi"] and up["nu"] == sub["nu"]:
-            notes.append("compacted subgrade layer '%s' (%.4g in, %.0f psi) merged into the subgrade: same modulus and "
-                         "Poisson's ratio, so identical in the structural analysis; its rutting is then part of the "
-                         "subgrade rutting" % (up["name"], up["thickness_in"], up["E_psi"]))
-            del layers[-2]
+    for i, l in enumerate(layers[:-1]):
+        if l["role"] == "SUB" and any(x["role"] != "SUB" for x in layers[i:]):
+            raise Unsupported("subgrade-type layer '%s' is not directly on the subgrade" % l["name"])
+    # sublayers and monthly moduli of the unbound layers from the Pavement ME run
+    nlast = len(layers) - 1
+    used_pme = False
+    for i, l in enumerate(layers):
+        if l["role"] == "AC":
+            continue
+        ps = pme.get(i + 1) if (pme and sublayers == "pme") else None
+        if ps:
+            th = [x[0] for x in ps]
+            if i == nlast:
+                if len(ps) < 2:
+                    ps = None
+                else:
+                    l["sublayers_in"] = th[:-1]              # the last Pavement ME sublayer is the semi-infinite rest
+            else:
+                f = l["thickness_in"] / sum(th)              # Report.json rounds the thicknesses to 0.1 in
+                if abs(f - 1) > 0.03:
+                    raise Unsupported("layer %d: Pavement ME sublayers sum to %.2f in, layer is %.2f in" % (i + 1, sum(th), l["thickness_in"]))
+                l["sublayers_in"] = [round(x * f, 4) for x in th[:-1]]
+                l["sublayers_in"].append(round(l["thickness_in"] - sum(l["sublayers_in"]), 4))
+        if ps:
+            used_pme = True
+            if moduli == "pme_monthly":
+                l["E_monthly_psi"] = [x[1] for x in ps]
+        elif sublayers == "pme" and i == nlast and sg_default:
+            l["sublayers_in"] = [float(x) for x in sg_default]
+    if sublayers == "pme":
+        notes.append("unbound sublayers: %s; subgrade rutting by sublayer down to %.4g in below the subgrade top, "
+                     "exponential below" % ("thicknesses of the Pavement ME run" if used_pme else "no Pavement ME run output, "
+                                            "nartfem-apd 2-in rule and default subgrade sublayers",
+                                            sum(layers[-1].get("sublayers_in", [0]))))
+    if moduli == "pme_monthly":
+        if used_pme:
+            notes.append("unbound moduli: monthly values of every sublayer from the Pavement ME run output (its moisture and "
+                         "frost model); E_psi keeps the dgpx input value")
         else:
-            notes.append(
-                "WARNING: subgrade-type layer '%s' (%.4g in, %.0f psi) above the subgrade is kept as a BASE-role "
-                "layer: its rutting uses the granular base coefficient (briB)" % (up["name"], up["thickness_in"],
-                                                                                  up["E_psi"]))
-            break
+            notes.append("WARNING: no Pavement ME run output, unbound moduli are the constant dgpx values")
+    else:
+        notes.append("unbound moduli are the single dgpx values, constant all year (Pavement ME adjusts them by month)")
+    for l in layers[:-1]:
+        if l["role"] == "SUB":
+            notes.append("compacted subgrade '%s' (%.4g in) kept as a finite subgrade layer" % (l["name"], l["thickness_in"]))
     sub = layers[-1]
     sub.pop("thickness_in")
     sub["p4_pct"], sub["p200_pct"] = sub["_p4"], sub["_p200"]
@@ -339,7 +405,55 @@ def traffic(root, dp):
 
 
 # ----------------------------------------------------------------------------- climate
-def climate(root, dp, hcm_dir, folder_in_json):
+def dgpx_hourly(root):
+    """Hourly climate record of the dgpx: rows (year, month, day, hour, T F, wind mph, sunshine %, precipitation in,
+    humidity %).  Line format of a day: header 'month day year sunrise sunset radiation', then
+    'hour T precipitation wind sunshine water-table humidity' per hour."""
+    rows = []
+    for rec in root.find("climateObject/climateRecord"):
+        L = rec.findtext("dailyRecord").strip().split("\n")
+        mo, dy, yr = [int(x) for x in L[0].split()[:3]]
+        for ln in L[1:]:
+            v = ln.split()
+            if len(v) >= 7:
+                rows.append((yr, mo, dy, int(v[0]), float(v[1]), float(v[3]), float(v[4]), float(v[2]), float(v[6])))
+    return np.array(rows)
+
+
+def write_dgpx_climate(root, dp, out_dir, sid):
+    """Write the dgpx record as a nartfem-apd climate file (type NARR: deg F, mph, %, in, %), starting with the
+    year the road opens, the years before it appended after the last one (as Pavement ME cycles the record) and
+    renumbered so that the dates keep increasing; 29 February is dropped (the reader drops it too).
+    Identical records are written once (file name = station id + hash of the content)."""
+    A = dgpx_hourly(root)
+    A = A[~((A[:, 1] == 2) & (A[:, 2] == 29))]
+    yrs = np.unique(A[:, 0]).astype(int)
+    y0 = int(dp.findtext("openTrafficYear"))
+    if y0 not in yrs:
+        raise Unsupported("opening year %d is not in the climate record of the dgpx (%d-%d)" % (y0, yrs[0], yrs[-1]))
+    order = [y for y in yrs if y >= y0] + [y for y in yrs if y < y0]
+    parts = []
+    for k, y in enumerate(order):
+        B = A[A[:, 0] == y].copy()
+        if len(B) != 8760:
+            raise Unsupported("climate record of the dgpx: year %d has %d hours" % (y, len(B)))
+        B[:, 0] = y0 + k
+        parts.append(B)
+    A = np.vstack(parts)
+    date = A[:, 0] * 1000000 + A[:, 1] * 10000 + A[:, 2] * 100 + A[:, 3]
+    txt = "".join("%d,%.6g,%.6g,%.6g,%.6g,%.6g\n" % (d, r[4], r[5], r[6], r[7], r[8]) for d, r in zip(date, A))
+    name = "PME-%d-%s.csv.gz" % (sid, hashlib.sha256(txt.encode()).hexdigest()[:10])
+    folder = os.path.join(out_dir, "climate")
+    os.makedirs(folder, exist_ok=True)
+    dst = os.path.join(folder, name)
+    if not os.path.exists(dst):
+        with gzip.GzipFile(dst + ".tmp", "wb", mtime=0) as f:      # mtime=0: the same record always gives the same file
+            f.write(txt.encode())
+        os.replace(dst + ".tmp", dst)
+    return name, float(np.mean(A[:, 4])), (int(yrs[0]), int(yrs[-1]))
+
+
+def climate(root, dp, hcm_dir, folder_in_json, source="hcm", out_dir=None, notes=None):
     co = root.find("climateObject")
     st = co.findall("climateStation/ClimateStation")
     if len(st) != 1:
@@ -352,17 +466,37 @@ def climate(root, dp, hcm_dir, folder_in_json):
             if int(float(r["MERRA_ID"])) == sid:
                 row = r
                 break
-    if row is None or not os.path.exists(os.path.join(hcm_dir, fname)):
-        raise Unsupported("climate station %d: %s or its MERRA2LIST.csv row not found in %s" % (sid, fname, hcm_dir))
+    if row is None:
+        raise Unsupported("climate station %d is not in MERRA2LIST.csv (%s)" % (sid, hcm_dir))
     lat, lon = float(st[0].findtext("Latitude")), float(st[0].findtext("Longitude"))
     if abs(lat - float(row["LATITUDE"])) > 1e-6 or abs(lon - float(row["LONGITUDE"])) > 1e-6:
         raise Unsupported("climate station %d: coordinates differ between the dgpx and MERRA2LIST.csv" % sid)
     cd = co.find("climateData")
-    return ({"file": fname, "folder": folder_in_json, "type": "MERRA2", "model": "Original",
-             "latitude": lat, "longitude": lon, "utc": float(row["UTC_standard_time"]),
-             "daylight_saving": float(row["daylight_savings_diff"]),
-             "surface_absorptivity": _f(dp, "absorptivity")},
-            _f(cd, "annualWaterTable"), _f(cd, "annualTemp"))
+    c = {"file": fname, "folder": folder_in_json, "type": "MERRA2", "model": "Original",
+         "latitude": lat, "longitude": lon, "utc": float(row["UTC_standard_time"]),
+         "daylight_saving": float(row["daylight_savings_diff"]),
+         "surface_absorptivity": _f(dp, "absorptivity")}
+    elev, alt = _f(cd, "elevation"), float(st[0].findtext("Altitude"))
+    info = {"station_id": sid, "project_elevation_ft": round(elev, 1), "station_altitude_ft": round(alt, 1)}
+    if source == "dgpx":
+        name, tmean, (ya, yb) = write_dgpx_climate(root, dp, out_dir, sid)
+        c.update({"file": name, "folder": "climate", "type": "NARR"})   # folder relative to the JSON
+        info["mean_air_temperature_F"] = round(tmean, 2)
+        notes.append("climate: hourly record of the dgpx (%d-%d, mean air temperature %.1f F), calendar years kept, "
+                     "file climate/%s; pavement temperatures come from the nartfem-apd heat model" % (ya, yb, tmean, name))
+        if abs(elev - alt) > 300:
+            notes.append("WARNING: project elevation in the dgpx is %.0f ft, the climate station is at %.0f ft; Pavement ME "
+                         "corrected the air temperature for this difference (about %.1f F) - check the elevation"
+                         % (elev, alt, -(elev - alt) / 1000 * 3.5))
+    elif source == "hcm":
+        if not os.path.exists(os.path.join(hcm_dir, fname)):
+            raise Unsupported("climate station %d: %s not found in %s" % (sid, fname, hcm_dir))
+        notes.append("climate: MERRA-2 file %s of the same station, without the elevation correction of Pavement ME "
+                     "(project %.0f ft, station %.0f ft); pavement temperatures come from the nartfem-apd heat model"
+                     % (fname, elev, alt))
+    else:
+        raise ValueError("CLIMATE_SOURCE must be dgpx or hcm")
+    return c, _f(cd, "annualWaterTable"), _f(cd, "annualTemp"), info
 
 
 # ----------------------------------------------------------------------------- analysis
@@ -478,23 +612,32 @@ def check_pme_output(folder, mcs, notes, log):
 
 
 # ----------------------------------------------------------------------------- one file
-def convert(dgpx, hcm_dir, folder_in_json, tpl, engine="matlea", pme_out=None, log=print):
+def convert(dgpx, hcm_dir, folder_in_json, tpl, engine="matlea", pme_out=None, log=print, out_dir=None, cfg=None):
+    cfg = dict(CONFIG, **(cfg or {}))
     root = ET.parse(dgpx).getroot()
     dp = root.find("designProject")
     if (dp.findtext("isUSCustomary") or "true").lower() != "true":
         raise Unsupported("SI units")
     notes = []
-    layers, hac, sub_class, mcs = structure(root, notes)
-    clim, gwt, maat = climate(root, dp, hcm_dir, folder_in_json)
+    name = os.path.splitext(os.path.basename(dgpx))[0]
+    pme_dir = os.path.join(pme_out, name) if pme_out and os.path.isdir(os.path.join(pme_out, name)) else None
+    layers, hac, sub_class, mcs = structure(root, notes, pme_unbound(pme_dir), cfg["UNBOUND_SUBLAYERS"],
+                                            cfg["SUBGRADE_SUBLAYERS_IN"], cfg["UNBOUND_MODULI"])
+    clim, gwt, maat, cinfo = climate(root, dp, hcm_dir, folder_in_json, cfg["CLIMATE_SOURCE"], out_dir, notes)
     top = sorted(dp.find("designLayer"), key=lambda e: int(e.findtext("layerLevel")))[0]
     th_level = int(top.findtext("asphalt/thermalCracking/analysisLevel") or 3)
     an = analysis(root, dp, tpl, hac, maat, sub_class, layers[-1]["p200_pct"], th_level, engine, notes)
-    name = os.path.splitext(os.path.basename(dgpx))[0]
-    if pme_out and os.path.isdir(os.path.join(pme_out, name)):
-        check_pme_output(os.path.join(pme_out, name), mcs, notes, log)
-    notes.append("unbound moduli are the single dgpx values, constant all year (Pavement ME adjusts them by month)")
-    notes.append(
-        "climate: MERRA-2 file of the same station id; pavement temperatures come from the nartfem-apd heat model")
+    an["response_engine"].update(cfg["ENGINE_OPTIONS"] or {})
+    if an["response_engine"].get("unbound_rut_modulus") is None:
+        an["response_engine"].pop("unbound_rut_modulus", None)
+    nyr = an["design_life_yr"]
+    for l in layers:
+        for t in ([l["E_monthly_psi"]] if l.get("E_monthly_psi") and not isinstance(l["E_monthly_psi"][0], list)
+                  else l.get("E_monthly_psi", [])):
+            if len(t) < 12 * nyr:
+                raise Unsupported("Pavement ME run has %d months of unbound moduli, design life is %d years" % (len(t), nyr))
+    if pme_dir:
+        check_pme_output(pme_dir, mcs, notes, log)
     st = {"layers": layers, "gwt_ft": gwt, "bedrock_depth_in": tpl["structure"].get("bedrock_depth_in", 1000.0)}
     for k in ("domain", "solver"):
         if k in tpl["structure"]:
@@ -506,6 +649,8 @@ def convert(dgpx, hcm_dir, folder_in_json, tpl, engine="matlea", pme_out=None, l
          "conversion": {"source": os.path.basename(dgpx), "pavement_me_version": root.findtext("VersionNumber"),
                         "converter": "scripts/dgpx_to_apd.py", "MAAT_F": round(maat, 3), "h_AC_in": hac,
                         "open_to_traffic": "%s %s" % (dp.findtext("openTrafficMonth"), dp.findtext("openTrafficYear")),
+                        "climate": cinfo,
+                        "options": {k: cfg[k] for k in ("CLIMATE_SOURCE", "UNBOUND_SUBLAYERS", "UNBOUND_MODULI")},
                         "notes": notes}}
     return d
 
@@ -533,7 +678,7 @@ def main(argv=None):
     for fn in files:
         base = os.path.splitext(os.path.basename(fn))[0]
         try:
-            d = convert(fn, a.hcm, a.climate_folder, tpl, a.engine, a.pme_out)
+            d = convert(fn, a.hcm, a.climate_folder, tpl, a.engine, a.pme_out, out_dir=a.out)
         except Unsupported as e:
             skipped.append((base, str(e)))
             print("SKIPPED  %s: %s" % (base, e))

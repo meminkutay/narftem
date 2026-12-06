@@ -138,6 +138,20 @@ def eps_BASE_with_N(ec_by_load, N_mo, epLAST, BriBSsub, Erut, GWT):
     return e_p
 
 
+def wander_profile(e, X, X_Wander):
+    """Wheel wander applied to the rutting strain profiles e[nz, nX] over the transverse positions X:
+    the mean of the profile shifted to the wander positions (the five equal-probability positions
+    of the normal distribution, the ones used for fatigue).  The strain is taken as zero outside X.
+    Against Pavement ME (which reports rutting per layer) this reproduces the AC layers; in the
+    unbound layers Pavement ME shows no wander effect, hence the option value "ac"."""
+    e = np.atleast_2d(np.asarray(e, float)); X = np.asarray(X, float)
+    out = np.zeros_like(e)
+    for w in X_Wander:
+        for i in range(e.shape[0]):
+            out[i] += np.interp(X - w, X, e[i], left=0.0, right=0.0)
+    return out / len(X_Wander)
+
+
 # ----------------------------------------------------------------------------- the loop
 def run_miners(S1, engine, inps, opt, log=print, record=None):
     """S1: Step1Output (legacy); engine: ResponseEngine; inps: legacy inps (for loads);
@@ -177,6 +191,19 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
     Ind1 = np.where(S1["ZC_in_subM"][0] == zi_bu)[0][0];
     Ifcbu = S1["ZC_in_subM"][2][Ind1]
     numACsub, numBASEsub, numSUBGsub = len(TH_subAC), len(TH_subBASE), 2
+    # ---- options (defaults = the original behaviour)
+    # finite subgrade (sub)layers: sublayered like a base, subgrade coefficient, counted as subgrade rutting
+    grp = S1.get("rut_group_sub")
+    isSG = (np.asarray(grp)[IBASEsub] == "subgrade") if grp is not None else np.zeros(numBASEsub, bool)
+    BriBsub = np.where(isSG, cal["BriS"], np.asarray(cal["BriBsub"], float))
+    # Tseng-Lytton parameters (water content from the modulus): "current" = modulus of the case,
+    # "input" = input modulus of the layer (matters only when the moduli vary by month)
+    Eref = np.asarray(S1["E_ref_sub"], float) if opt.get("unbound_rut_modulus", "current") == "input" else None
+    # wheel wander on the rutting strains: "none" | "ac" | "all" (see wander_profile)
+    rw = str(opt.get("rut_wander", "none")).lower()
+    if rw not in ("none", "ac", "all"):
+        raise ValueError("analysis.response_engine.rut_wander must be none | ac | all")
+    rut_tail = np.zeros(numMo * numQuint)
     numX = len(np.unique(xyz["si"][:, 0])) * 2 - 1
     epLAST_AC = np.zeros((numACsub, numX));
     epLAST_BASE = np.zeros((numBASEsub, numX));
@@ -209,8 +236,8 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
         resp = engine.responses(E_sub, levels)
         EbuAC = Ezi[Ifcbu + 1];
         EtdAC = Ezi[2];
-        ErutBASE = Ezi[IBASEsub + 2];
-        ErutSUBG = Ezi[-1]
+        ErutBASE = Ezi[IBASEsub + 2] if Eref is None else Eref[IBASEsub]
+        ErutSUBG = Ezi[-1] if Eref is None else Eref[-1]
         # critical strain profiles per level
         ebu, etd, erutc, erutb, eruts, Xs = {}, {}, {}, {}, {}, {}
         for li, lev in enumerate(levels):
@@ -234,9 +261,11 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
                 e1, e2, e3, e4, X1, X2, X3, X4 = f_rut_CritStrains(r["si"]["eps_zz"], r["ta"]["eps_zz"],
                                                                    r["tr"]["eps_zz"], r["qd"]["eps_zz"],
                                                                    xyz["si"], xyz["ta"], xyz["tr"], xyz["qd"], zi)
+                Xs[key] = (X1, X2, X3, X4)
+                if rw == "all" or (rw == "ac" and key == "ac"):
+                    e1, e2, e3, e4 = (wander_profile(e, X, X_Wander) for e, X in zip((e1, e2, e3, e4), Xs[key]))
                 for ax, e in zip(AXLE_KEYS, (e1, e2, e3, e4)):
                     store.setdefault(ax, []).append(e)
-                Xs[key] = (X1, X2, X3, X4)
         # ---- rutting (sequential over axle types within the quintile, as legacy)
         for i in range(numACsub):
             ep = epLAST_AC[i]
@@ -254,11 +283,11 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
             for ax in AXLE_KEYS:
                 ecl = strain_by_load(np.array([erutb[ax][li][i] for li in range(len(levels))]), levels, loads[ax],
                                      REF_LOAD_LB[ax], mode)
-                e_p = eps_BASE_with_N(ecl, tr["Nc_baserut_" + ax][iMnt][i], ep, cal["BriBsub"][i], ErutBASE[i], GWT)
+                e_p = eps_BASE_with_N(ecl, tr["Nc_baserut_" + ax][iMnt][i], ep, BriBsub[i], ErutBASE[i], GWT)
                 ep = e_p[-1]
             epLAST_BASE[i] = ep;
             rut_BASE[nE, i] = np.nanmax(ep) * TH_subBASE[i]
-        rut_tot_BASE[nE] = rut_BASE[nE].sum()
+        rut_tot_BASE[nE] = rut_BASE[nE][~isSG].sum()
         e_pMaxS = np.zeros(numSUBGsub)
         for i in range(numSUBGsub):
             ep = epLAST_SUBG[i]
@@ -270,10 +299,11 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
             epLAST_SUBG[i] = ep;
             e_pMaxS[i] = np.nanmax(ep)
         if e_pMaxS[1] <= 0 or e_pMaxS[0] <= 0:
-            rut_tot_SUBG[nE] = 0.0
+            rut_tail[nE] = 0.0
         else:
             ks = max((1 / 6) * np.log(e_pMaxS[0] / e_pMaxS[1]), 1e-6)
-            rut_tot_SUBG[nE] = (1 / ks) * e_pMaxS[0] * (1 - np.exp(-ks * hbedrock))
+            rut_tail[nE] = (1 / ks) * e_pMaxS[0] * (1 - np.exp(-ks * hbedrock))
+        rut_tot_SUBG[nE] = rut_tail[nE] + rut_BASE[nE][isSG].sum()
         rutTOT[nE] = rut_tot_AC[nE] + rut_tot_BASE[nE] + rut_tot_SUBG[nE]
         # ---- fatigue damage
         for k, ax in enumerate(AXLE_KEYS):
@@ -314,6 +344,21 @@ def run_miners(S1, engine, inps, opt, log=print, record=None):
                    iMnt, rutTOT[nE], iMnt, IRI[nE], time.time() - t0))
             iMnt += 1
     out = {k + "_mo": v.tolist() for k, v in mo.items()}
+    # rutting of every layer at the end of each month (subgrade: finite sublayers and the rest separately)
+    plan, lay = S1.get("plan"), S1.get("layer_of_sub")
+    if plan is not None:
+        eom = np.arange(numMo) * numQuint + numQuint - 1
+        layAC, layB = lay[:numACsub], lay[IBASEsub]
+        rl = []
+        for j, q in enumerate(plan):
+            if q["th"] is None:
+                v = rut_tail[eom]
+            elif q["group"] is None:
+                v = rut_AC[eom][:, layAC == j].sum(axis=1)
+            else:
+                v = rut_BASE[eom][:, layB == j].sum(axis=1)
+            rl.append({"name": q["name"], "group": q["group"] or "AC", "thickness_in": q["th"], "rut_in": v.tolist()})
+        out["rut_layers_mo"] = rl
     out["Dbu_cum"] = Dbu_cum.tolist();
     out["Dtd_cum"] = Dtd_cum.tolist()
     out["engine"] = engine.name;

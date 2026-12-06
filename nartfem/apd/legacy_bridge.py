@@ -50,6 +50,54 @@ def resolve_climate_file(climate: dict, cache_dir: str, base_dir: str = None) ->
     return dst
 
 
+# --------------------------------------------------------------------------- unbound layer plan
+def _tables(L, n, where):
+    """E_monthly_psi of a layer as a list of n month-lists (or None).  A flat list applies to
+    every sublayer of the layer; a list of lists gives one list per sublayer."""
+    t = L.get("E_monthly_psi")
+    if t is None:
+        return None
+    if len(t) and not isinstance(t[0], (list, tuple)):
+        return [list(map(float, t))] * (n or 1)
+    if n is None or len(t) != n:
+        raise ValueError("%s: E_monthly_psi has %d lists, %s expected (one per sublayer; give 'sublayers_in')"
+                         % (where, len(t), n if n is not None else "a flat list"))
+    return [list(map(float, x)) for x in t]
+
+
+def legacy_layer_plan(structure: dict):
+    """The layers as the preprocessor sees them.  Differences from structure['layers']:
+      * a finite layer with role SUB (compacted subgrade) is a preprocessor layer of type 'SUB':
+        sublayered like a base, but its rutting uses the subgrade coefficient and is reported as
+        subgrade rutting;
+      * 'sublayers_in' on the last layer puts finite sublayers of the subgrade (same properties)
+        on top of the semi-infinite remainder: rutting by sublayer (strain at mid-depth x
+        thickness) down to that depth, the 'top and 6 in below' exponential only below it.
+    Each entry: src (index in structure['layers']), type, th (None = semi-infinite), sub (explicit
+    sublayer thicknesses or None), group ('base' | 'subgrade' | None), tab (monthly moduli)."""
+    layers = structure["layers"]; roles = schema.layer_roles(layers)
+    plan = []
+    for i, (L, r) in enumerate(zip(layers, roles)):
+        nm = L.get("name", "layer %d" % (i + 1))
+        sub = [float(x) for x in L["sublayers_in"]] if L.get("sublayers_in") else None
+        if i == len(layers) - 1:
+            tab = _tables(L, (len(sub) + 1) if sub else 1, nm)
+            if sub:
+                plan.append({"src": i, "type": "SUB", "th": float(sum(sub)), "sub": sub, "group": "subgrade",
+                             "name": nm + " (sublayers)", "tab": tab[:-1] if tab else None})
+            plan.append({"src": i, "type": "SUB", "th": None, "sub": None, "group": "subgrade",
+                         "name": nm + (" (below the sublayers)" if sub else ""), "tab": tab[-1:] if tab else None})
+        else:
+            if sub and abs(sum(sub) - float(L["thickness_in"])) > 1e-6:
+                raise ValueError("%s: sublayers_in sum to %g in, thickness_in is %g" % (nm, sum(sub), L["thickness_in"]))
+            if sub and r in ("AC", "EAC", "CSM"):
+                raise ValueError("%s: sublayers_in is for unbound layers" % nm)
+            plan.append({"src": i, "type": r, "th": float(L["thickness_in"]), "sub": sub,
+                         "group": {"BASE": "base", "SUB": "subgrade"}.get(r), "name": nm,
+                         "tab": _tables(L, len(sub) if sub else None, nm) if r in ("BASE", "SUB") else None})
+    return plan
+
+
 # --------------------------------------------------------------------------- inps
 def to_legacy_inps(d: dict, climate_csv_gz: str = None) -> dict:
     """Build the legacy input dict.  ``climate_csv_gz`` overrides fldAirTemp/fnameAirTemp."""
@@ -60,14 +108,21 @@ def to_legacy_inps(d: dict, climate_csv_gz: str = None) -> dict:
     inps["projectname"] = d.get("name", "")
     inps["userName"] = d.get("legacy", {}).get("userName", "")
     # ---- layers (legacy: flat lists; AC-specific lists are per AC layer in order)
-    inps["layerType"] = list(roles)                     # nonlinear unbound layers are 'BASE' for STEP1
-    inps["layerTH"] = [float(L["thickness_in"]) for L in layers[:-1]]
-    inps["layerPR"] = [float(L.get("nu", 0.35)) for L in layers]
-    inps["layerMR"] = [0.0 if r in ("AC", "EAC") else float(L.get("E_psi", 0.0)) for L, r in zip(layers, roles)]
-    inps["layerGD"] = [float(L["unit_weight_pcf"]) for L in layers]
-    inps["layerK"] = [float(L["thermal"]["conductivity"]) for L in layers]
-    inps["layerC"] = [float(L["thermal"]["heat_capacity"]) for L in layers]
-    inps["layerName"] = [L.get("name", "") for L in layers]
+    plan = legacy_layer_plan(st)                        # == the layers, unless finite subgrade (sub)layers are used
+    pl = [layers[q["src"]] for q in plan]
+    inps["layerType"] = [q["type"] for q in plan]       # nonlinear unbound layers are 'BASE' for STEP1
+    inps["layerTH"] = [q["th"] for q in plan[:-1]]
+    inps["layerPR"] = [float(L.get("nu", 0.35)) for L in pl]
+    inps["layerMR"] = [0.0 if q["type"] in ("AC", "EAC") else float(L.get("E_psi", 0.0)) for L, q in zip(pl, plan)]
+    inps["layerGD"] = [float(L["unit_weight_pcf"]) for L in pl]
+    inps["layerK"] = [float(L["thermal"]["conductivity"]) for L in pl]
+    inps["layerC"] = [float(L["thermal"]["heat_capacity"]) for L in pl]
+    inps["layerName"] = [q["name"] if q["type"] == "SUB" else L.get("name", "") for L, q in zip(pl, plan)]
+    custom = {j: q["sub"] for j, q in enumerate(plan) if q["sub"]}
+    if custom:
+        inps["layerSubTH"] = custom                     # explicit sublayer thicknesses (ff_sublayer_MEPDGmethod)
+    inps["_apd_plan"] = plan
+    inps["roundDailyAxles"] = bool(an.get("response_engine", {}).get("round_daily_axles", True))
     ac_layers = [(i, L) for i, (L, r) in enumerate(zip(layers, roles)) if r in ("AC", "EAC")]
     inps["layerVa"] = [float(L["ac"]["Va_pct"]) for _, L in ac_layers]
     inps["layerVbeff"] = [float(L["ac"]["Vbeff_pct"]) for _, L in ac_layers]

@@ -74,10 +74,43 @@ def step1(d, out_dir, quiet=True, log=print):
     else:
         S1 = UPDAPSAC_STEP1(inps, out_dir, "status.txt")
     log(" --> Step 1 done (%.1f s): %d months, %d sublayers" % (time.time() - t0, S1["numMo"], len(S1["TH_sub"])))
-    TH_sub, _, LayNo_sub = ff_sublayer_MEPDGmethod(np.array(inps["layerTH"]), np.array(inps["layerType"]))
+    TH_sub, _, LayNo_sub = ff_sublayer_MEPDGmethod(np.array(inps["layerTH"]), np.array(inps["layerType"]),
+                                                   inps.get("layerSubTH"))
+    unbound_setup(S1, inps, LayNo_sub, log)
     if S1["CSMExists"] or S1["EACExists"]:
         raise NotImplementedError("apd.run handles AC over granular base only; use the legacy UPDAPSACPY for CSM/EAC")
     return S1, inps, LayNo_sub
+
+
+def unbound_setup(S1, inps, LayNo_sub, log=print):
+    """Per-sublayer bookkeeping of the unbound layers, added to the Step-1 output:
+      E_ref_sub      input modulus of every sublayer (the constant value of the input);
+      rut_group_sub  'base' | 'subgrade' | '' per sublayer (finite subgrade layers and subgrade
+                     sublayers count as subgrade rutting and use the subgrade coefficient);
+      layer_of_sub, plan  preprocessor layer of every sublayer and the layer plan;
+    and the monthly moduli ("E_monthly_psi") written into Esubdum_M (all five quintiles of a month)."""
+    plan = inps["_apd_plan"]
+    E = S1["Esubdum_M"]; numMo = int(S1["numMo"])
+    lay = np.asarray(LayNo_sub, int)
+    S1["E_ref_sub"] = np.array(E[0, :, 3], float)
+    S1["rut_group_sub"] = np.array([plan[j]["group"] or "" for j in lay])
+    S1["layer_of_sub"] = lay; S1["plan"] = plan
+    ntab = 0
+    for j, q in enumerate(plan):
+        if not q["tab"]:
+            continue
+        idx = np.flatnonzero(lay == j)
+        tabs = q["tab"] if len(q["tab"]) == len(idx) else (q["tab"] * len(idx) if len(q["tab"]) == 1 else None)
+        if tabs is None:
+            raise ValueError("%s: %d monthly modulus lists for %d sublayers" % (q["name"], len(q["tab"]), len(idx)))
+        for k, t in zip(idx, tabs):
+            if len(t) < numMo:
+                raise ValueError("%s: E_monthly_psi has %d months, the analysis needs %d" % (q["name"], len(t), numMo))
+            E[:, k, 3:] = np.asarray(t[:numMo], float)[:, None]
+            ntab += 1
+    S1["unbound_monthly"] = ntab
+    if ntab:
+        log(" --> monthly moduli applied to %d unbound sublayer(s)" % ntab)
 
 
 def make_engine(name, ctx, d, opt, log):
@@ -146,6 +179,8 @@ def run(d, engine=None, years=None, out_dir="runs", workers=None, load_scaling=N
     log("=== nartfem-apd run: %s  [engine %s, load scaling %s, %d yr]" % (d.get("name", base), name, opt["load_scaling"],
                                                                     d["analysis"]["design_life_yr"]))
     S1, inps, LayNo_sub = step1(d, out_dir, quiet_step1, log)
+    if name == "nartfem" and S1["unbound_monthly"]:
+        raise NotImplementedError("E_monthly_psi (monthly unbound moduli) is implemented for the matlea engine only")
     ctx = context_from_step1(S1, inps, LayNo_sub)
     levels = tuple(opt["power_levels"]) if opt["load_scaling"] == "power" else (1.0,)
     nw = int(opt.get("workers") or 1)
@@ -178,6 +213,7 @@ def run(d, engine=None, years=None, out_dir="runs", workers=None, load_scaling=N
     except Exception as e:
         out["esal"] = {"error": str(e)}
     out["sublayer_thickness_in"] = np.asarray(S1["TH_sub"]).tolist()
+    out["options"] = {k: opt.get(k) for k in ("round_daily_axles", "unbound_rut_modulus", "rut_wander")}
     out["analysis_depths_in"] = np.asarray(S1["ZC_in_subM"][0]).tolist()
     fout = os.path.join(out_dir, "%s-%s-output.json" % (base, tag))
     with open(fout, "w") as f:

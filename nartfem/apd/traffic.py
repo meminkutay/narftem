@@ -27,7 +27,8 @@ def esal_from_inps(inps: dict) -> dict:
     with contextlib.redirect_stdout(io.StringIO()):
         tn = processTrafficData(inps["aadtt"], inps["aptQd"], inps["aptSi"], inps["aptTa"], inps["aptTr"], grType,
                                 inps["ddf"], inps["ldf"], inps["mdf"], inps["truckClass"], inps["classPercent"],
-                                inps["growthPercent"], month, tdesign, alsData)
+                                inps["growthPercent"], month, tdesign, alsData,
+                                inps.get("roundDailyAxles", True))
     # per axle group, per month (same formula as the legacy ESAL block: axles/day x 30.4166 days x (P/Pstd)^n)
     std = {"si": (18464.6, 3.962), "ta": (33737.0, 3.907), "tr": (47951.2, 3.924), "qd": (62869.7, 3.9155)}
     keys = {"si": ("NAij_SitwDay", "siLoadsLb"), "ta": ("NAij_TatwDay", "taLoadsLb"),

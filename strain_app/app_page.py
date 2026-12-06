@@ -86,6 +86,12 @@ details{font-size:13px;color:var(--ink2)}
 details summary{cursor:pointer;color:var(--accent)}
 details pre{font:12px/1.5 var(--mono);background:#f6f5f1;border:1px solid var(--line-soft);border-radius:6px;padding:10px;overflow:auto;color:var(--ink)}
 details td,details th{text-align:left;white-space:normal;vertical-align:top}
+.srcbar{display:flex;align-items:center;gap:8px;padding:7px 12px;border-bottom:1px solid var(--line-soft);background:#faf9f6;font-size:12.5px;color:var(--ink2);min-width:0}
+.srcbar #srcLabel{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink);font-weight:600}
+.srcbar .tag{flex:none;font-size:10.5px;text-transform:uppercase;letter-spacing:.05em;color:var(--ink3);border:1px solid var(--line);border-radius:4px;padding:1px 6px;background:#fff}
+.srcbar .tag.file{color:var(--accent);border-color:#b9cde8}
+.srcbar .tag.example{color:#2e6a3a;border-color:#bcd9c3}
+.srcbar .edited{flex:none;color:var(--warn);font-weight:600}
 @media (max-width:1000px){main{grid-template-columns:1fr;height:auto}.tiles{grid-template-columns:repeat(2,1fr)}#right{overflow:visible}}
 </style>
 </head>
@@ -102,9 +108,16 @@ details td,details th{text-align:left;white-space:normal;vertical-align:top}
     <div class="card" id="editorCard">
       <div class="bar">
         <h2>Input</h2><span style="flex:1"></span>
-        <select id="examples" aria-label="Load an example"><option value="">Examples&hellip;</option></select>
-        <label class="filebtn">Open&hellip;<input type="file" id="file" accept=".json,.txt" hidden></label>
-        <button id="save">Save</button>
+        <select id="examples" aria-label="Load a built-in example"><option value="">Examples&hellip;</option></select>
+        <label class="filebtn">Open file&hellip;<input type="file" id="file" accept=".json,.txt" hidden></label>
+        <button id="save" title="Download this input as a .json file">Save</button>
+      </div>
+      <div class="srcbar">
+        <span class="tag" id="srcTag">new</span>
+        <span id="srcLabel" title="What is loaded in the editor">No input loaded yet</span>
+        <span id="srcEdited" class="edited" hidden>&middot; edited</span>
+        <span style="flex:1"></span>
+        <button class="link" id="revert" title="Reload the original, discarding edits" hidden>Revert</button>
       </div>
       <textarea id="input" spellcheck="false" aria-label="Model input (JSON)"></textarea>
       <div id="msg"></div>
@@ -226,29 +239,51 @@ function pretty(obj){
   return s.replace(/\[\s*((?:-?[\d.eE+]+,\s*)*-?[\d.eE+]+)\s*\]/g, (m, inner) => "[" + inner.replace(/\s+/g, " ") + "]");
 }
 
-// ---------------------------------------------------------------- input
+// ---------------------------------------------------------------- input + source tracking
+// SRC tracks what is currently loaded so the source bar can show it and the "edited" marker.
+let SRC = {kind: "none", name: "No input loaded yet", text: ""};
+function loadInto(text, kind, name, exId){
+  $("input").value = text;
+  SRC = {kind: kind, name: name, text: text};
+  $("examples").value = (kind === "example" && exId !== undefined) ? exId : "";   // dropdown shows the example, else blank
+  renderSrc();
+}
+function renderSrc(){
+  const tag = $("srcTag"), lab = $("srcLabel");
+  const kinds = {example: ["example", "Example"], file: ["file", "File"], draft: ["", "Draft"], none: ["", "New"]};
+  const [cls, word] = kinds[SRC.kind] || ["", "New"];
+  tag.className = "tag" + (cls ? " " + cls : ""); tag.textContent = word;
+  lab.textContent = SRC.name;
+  const edited = SRC.kind !== "none" && $("input").value !== SRC.text;
+  $("srcEdited").hidden = !edited;
+  $("revert").hidden = !(edited && (SRC.kind === "example" || SRC.kind === "file"));
+}
 api("/api/examples").then(d => {
   EXAMPLES = d.examples; $("ver").textContent = "version " + d.version;
   for (const e of EXAMPLES){ const o = document.createElement("option"); o.value = e.id; o.textContent = e.label; $("examples").appendChild(o); }
   const saved = (() => { try { return localStorage.getItem("nartfem_input"); } catch(e){ return null; } })();
-  $("input").value = saved || pretty(EXAMPLES[0].data);
+  if (saved){ loadInto(saved, "draft", "Unsaved draft (restored)"); }
+  else { loadInto(pretty(EXAMPLES[0].data), "example", EXAMPLES[0].label, EXAMPLES[0].id); }
 });
 $("examples").onchange = e => {
   const ex = EXAMPLES.find(x => x.id === e.target.value);
-  if (ex){ $("input").value = pretty(ex.data); setMsg("Loaded example: " + ex.label, "ok"); }
-  e.target.value = "";
+  if (ex){ loadInto(pretty(ex.data), "example", ex.label, ex.id); setMsg("Loaded example: " + ex.label, "ok"); }
 };
 $("file").onchange = e => {
   const f = e.target.files[0]; if (!f) return;
   const rd = new FileReader();
-  rd.onload = () => { $("input").value = rd.result; setMsg("Opened " + f.name, "ok"); };
-  rd.readAsText(f); e.target.value = "";
+  rd.onload = () => { loadInto(rd.result, "file", f.name); setMsg("Opened file: " + f.name, "ok"); };
+  rd.readAsText(f); e.target.value = "";                      // allow re-opening the same file later
 };
+$("revert").onclick = () => { $("input").value = SRC.text; renderSrc(); setMsg("Reverted to " + SRC.name, "ok"); };
 $("save").onclick = () => {
   let name = "model";
   try { name = (JSON.parse($("input").value).name || "model").replace(/[^\w\-]+/g, "_").slice(0, 60); } catch(e){}
   download(name + ".json", $("input").value, "application/json");
+  SRC = {kind: "file", name: name + ".json", text: $("input").value};   // now the editor matches a saved file
+  renderSrc();
 };
+$("input").addEventListener("input", renderSrc);               // toggle the "edited" marker as the user types
 $("input").addEventListener("keydown", e => {
   if (e.key === "Tab"){ e.preventDefault(); const t = e.target, s = t.selectionStart; t.setRangeText("  ", s, t.selectionEnd, "end"); }
   if ((e.ctrlKey || e.metaKey) && e.key === "Enter") $("run").click();
